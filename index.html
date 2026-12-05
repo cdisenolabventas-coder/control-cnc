@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -664,6 +664,7 @@ const NAV = [
   { id:'compras', label:'Compras', icon:'shopping-cart', group:'Operación' },
   { id:'finanzas', label:'Finanzas', icon:'wallet', group:'Operación' },
   { id:'agenda', label:'Agenda', icon:'calendar-days', group:'Operación' },
+  { id:'correo', label:'Bandeja de correo', icon:'mail', group:'Comercial' },
   { id:'catalogo', label:'Catálogo maestro', icon:'package', group:'Comercial' },
   { id:'inventario', label:'Inventario', icon:'warehouse', group:'Comercial' },
   { id:'pos', label:'Punto de venta', icon:'scan-barcode', group:'Comercial' },
@@ -690,7 +691,7 @@ function renderSidebar() {
     <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-5">
       ${Object.entries(groups).map(([g, items]) => `
         <div><div class="px-3 mb-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold">${g}</div>
-          <div class="space-y-1">${items.map(n => `<a href="#/${n.id}" class="nav-link ${ui.route === n.id ? 'active' : ''}">${ic(n.icon)}<span>${n.label}</span></a>`).join('')}</div>
+          <div class="space-y-1">${items.map(n => `<a href="#/${n.id}" class="nav-link ${ui.route === n.id ? 'active' : ''}">${ic(n.icon)}<span>${n.label}</span>${n.id === 'correo' ? `<span data-nav-badge="correo" class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center ${(Mail.S.alerts || []).length ? '' : 'hidden'}">${(Mail.S.alerts || []).length}</span>` : ''}</a>`).join('')}</div>
         </div>`).join('')}
       <div><div class="px-3 mb-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold">Negocios</div>
         <div class="space-y-1">${NEGOCIOS.map(n => `<a href="#/proyectos" data-act="filter-negocio" data-v="${esc(n)}" class="nav-link">${ic('briefcase')}<span>${esc(n)}</span></a>`).join('')}
@@ -845,9 +846,11 @@ function comResumen() {
   const hoy = list('ventasPos').filter(v => v.fecha === today() && v.estado !== 'Cancelada');
   const sm = stockMap(); const bajos = list('catalogo').filter(i => !i.sobrePedido && num(i.minimo) > 0 && stockOf(i.id, sm) <= num(i.minimo)).length;
   const prox = list('citas').filter(c => c.fecha === today() && ['Confirmada', 'Solicitada'].includes(c.estado)).sort((a, b) => a.hora.localeCompare(b.hora));
-  if (!pn && !cs && !hoy.length && !bajos && !prox.length) return '';
+  const ma = (Mail.S.alerts || []).length;
+  if (!pn && !cs && !hoy.length && !bajos && !prox.length && !ma) return '';
   const chip = (href, icon, txt, color) => `<a href="${href}" class="card !p-3 flex items-center gap-3 hover:border-brand-300"><span style="color:${color}">${ic(icon, 'w-5 h-5')}</span><span class="text-sm font-semibold">${txt}</span></a>`;
   return `<div class="grid grid-cols-2 lg:grid-cols-5 gap-3">${[
+    ma ? chip('#/correo', 'mail', `${ma} correo(s) nuevos de clientes`, '#ea580c') : '',
     pn ? chip('#/tienda', 'inbox', `${pn} pedido(s) web nuevos`, '#d97706') : '',
     cs ? chip('#/citas', 'bell-ring', `${cs} cita(s) por confirmar`, '#d97706') : '',
     prox.length ? chip('#/citas', 'calendar-clock', `Hoy: ${prox.map(c => c.hora + ' ' + (c.nombre || '')).join(', ')}`.slice(0, 60), '#0891b2') : '',
@@ -3745,6 +3748,349 @@ Object.assign(H, {
   'cat-foto-url': el => { const u = prompt('Pega la dirección (URL) de la imagen'); if (!u || !/^https?:\/\//.test(u.trim())) return; const a = getRec('catalogo', el.dataset.id); upsert('catalogo', { id:a.id, fotos:[...(a.fotos || []), { url:u.trim() }] }, { silent:true }); render(); openCatForm(a.id); },
   'cat-foto-del': el => { const a = getRec('catalogo', el.dataset.id); if (!a) return; const f = (a.fotos || []).slice(); f.splice(+el.dataset.n, 1); upsert('catalogo', { id:a.id, fotos:f }, { silent:true }); render(); openCatForm(a.id); }
 });
+/* =====================================================================
+   BANDEJA DE CORREO v1.8 · Gmail (varias cuentas) · leer, responder,
+   enviar, ligar a clientes/proyectos y avisar cuando escribe un cliente
+   Los correos NO se guardan en la base de datos: se leen de Gmail.
+   Las sesiones de Gmail viven solo en este dispositivo.
+   ===================================================================== */
+const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const MAIL_KEY = 'ccmx_mail_v1';
+const MAIL_COLORS = ['#ea580c', '#2563eb', '#059669', '#7c3aed', '#db2777'];
+const Mail = (() => {
+  let S = (() => { try { return JSON.parse(localStorage.getItem(MAIL_KEY)) || {}; } catch (e) { return {}; } })();
+  S.accounts = S.accounts || []; S.seen = S.seen || {}; S.notify = S.notify || 'clientes';
+  const save = () => { try { localStorage.setItem(MAIL_KEY, JSON.stringify(S)); } catch (e) {} };
+  let client = null, pending = null, lastSilent = 0, cache = { list: [], at: 0, err: '' }, polling = null;
+  const tokOk = a => a && a.token && a.token.access_token && a.token.expires_at > Date.now();
+  function init() {
+    if (!cfg.clientId || !(window.google && google.accounts && google.accounts.oauth2)) return false;
+    if (client) return true;
+    client = google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: GMAIL_SCOPE,
+      callback: async resp => {
+        const p = pending; pending = null;
+        if (!resp || resp.error || !google.accounts.oauth2.hasGrantedAllScopes(resp, GMAIL_SCOPE)) { if (p) p.reject(new Error(resp && resp.error_description || 'Debes autorizar el acceso a Gmail (marca la casilla de Gmail)')); return; }
+        const token = { access_token: resp.access_token, expires_at: Date.now() + (Number(resp.expires_in || 3600) - 90) * 1000 };
+        try {
+          const r = await fetch(`${GMAIL}/profile`, { headers: { Authorization: 'Bearer ' + token.access_token } });
+          if (!r.ok) throw new Error(r.status === 403 ? 'Gmail API no está habilitada en tu proyecto de Google Cloud' : 'No se pudo leer la cuenta de Gmail (' + r.status + ')');
+          const pr = await r.json(); const email = String(pr.emailAddress || '').toLowerCase();
+          let a = S.accounts.find(x => x.email === email);
+          if (!a) { a = { email, color: MAIL_COLORS[S.accounts.length % MAIL_COLORS.length], alias: '' }; S.accounts.push(a); }
+          a.token = token; a.lastOk = Date.now(); save();
+          const known = (db.settings.mail || {}).cuentas || [];
+          if (!known.includes(email)) updateSettings({ mail: { ...(db.settings.mail || {}), cuentas: [...known, email] } });
+          if (p) p.resolve(a);
+        } catch (e) { if (p) p.reject(e); }
+      },
+      error_callback: err => { const p = pending; pending = null; if (p) p.reject(new Error(err && err.type === 'popup_closed' ? 'Ventana de Google cerrada' : err && err.type === 'popup_failed_to_open' ? 'El navegador bloqueó la ventana de Google' : 'No se pudo iniciar sesión en Gmail')); } });
+    return true;
+  }
+  /* Debe llamarse desde un clic (gesto del usuario). */
+  function auth(email, force) {
+    return new Promise((resolve, reject) => {
+      if (!cfg.clientId) { reject(new Error('Primero configura y conecta Google Drive (Ajustes)')); return; }
+      if (!init()) { reject(new Error('Google todavía no carga; intenta de nuevo')); return; }
+      pending = { resolve, reject };
+      try { client.requestAccessToken({ prompt: force ? 'consent select_account' : '', ...(email ? { login_hint: email, hint: email } : {}) }); }
+      catch (e) { pending = null; reject(e); }
+    });
+  }
+  function silentOnGesture() {
+    const exp = S.accounts.find(a => !tokOk(a)); if (!exp || !navigator.onLine || Date.now() - lastSilent < 90000) return;
+    lastSilent = Date.now(); auth(exp.email, false).then(() => { if (curRoute() === 'correo') refresh(true); }).catch(() => {});
+  }
+  async function api(a, path, opt = {}) {
+    if (!tokOk(a)) { const e = new Error(`La sesión de ${a.email} expiró`); e.code = 'AUTH'; throw e; }
+    const r = await fetch(path.startsWith('http') ? path : GMAIL + path, { ...opt, headers: { Authorization: 'Bearer ' + a.token.access_token, ...(opt.headers || {}) } });
+    if (r.status === 401) { a.token = null; save(); const e = new Error(`La sesión de ${a.email} expiró`); e.code = 'AUTH'; throw e; }
+    if (!r.ok) { let m = ''; try { m = (await r.json()).error.message; } catch (e) {} throw new Error(m || 'Gmail respondió ' + r.status); }
+    return r.status === 204 ? null : r.json();
+  }
+  const hdr = (m, n) => { const h = ((m.payload || {}).headers || []).find(x => x.name.toLowerCase() === n.toLowerCase()); return h ? h.value : ''; };
+  function parseAddr(v) { const m = String(v || '').match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/); return m ? { name: m[1].trim() || m[2], email: m[2].trim().toLowerCase() } : { name: String(v || '').trim(), email: String(v || '').trim().toLowerCase() }; }
+  async function pool(items, n, fn) { const out = []; let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; try { out[k] = await fn(items[k]); } catch (e) { out[k] = null; } } })); return out.filter(Boolean); }
+  async function listAccount(a, q, max) {
+    const r = await api(a, `/messages?maxResults=${max}&q=${encodeURIComponent(q)}`);
+    const ids = (r.messages || []).map(m => m.id);
+    return pool(ids, 8, async id => {
+      const m = await api(a, `/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`);
+      const from = parseAddr(hdr(m, 'From'));
+      return { acc: a.email, color: a.color, id: m.id, threadId: m.threadId, from, to: hdr(m, 'To'), subject: hdr(m, 'Subject') || '(sin asunto)', snippet: m.snippet || '', ts: Number(m.internalDate || 0), unread: (m.labelIds || []).includes('UNREAD'), attach: false, labels: m.labelIds || [] };
+    });
+  }
+  async function refresh(silent) {
+    const q = mailQuery();
+    const act = S.accounts.filter(a => (!ui.mailAcc || ui.mailAcc === a.email));
+    if (!act.length) { cache = { list: [], at: Date.now(), err: '' }; if (curRoute() === 'correo') render(); return; }
+    cache.loading = true; if (!silent && curRoute() === 'correo') render();
+    const errs = []; let list = [];
+    await Promise.all(act.map(async a => { if (!tokOk(a)) { errs.push(a.email); return; } try { const r = await listAccount(a, q, 40); list.push(...r); } catch (e) { errs.push(a.email + ': ' + e.message); } }));
+    list.sort((x, y) => y.ts - x.ts);
+    cache = { list, at: Date.now(), err: errs.join(' · '), loading: false };
+    if (curRoute() === 'correo') render();
+  }
+  function mailQuery() {
+    const f = ui.mailF || 'recibidos'; const base = { recibidos: 'in:inbox', noleidos: 'in:inbox is:unread', clientes: 'in:inbox', adjuntos: 'in:inbox has:attachment', enviados: 'in:sent' }[f] || 'in:inbox';
+    return `${base} ${ui.mailQ ? ui.mailQ : 'newer_than:60d'}`.trim();
+  }
+  /* Revisión periódica: avisa cuando entra correo nuevo de un cliente o prospecto */
+  async function poll() {
+    for (const a of S.accounts) {
+      if (!tokOk(a) || !navigator.onLine) continue;
+      try {
+        const r = await api(a, `/messages?maxResults=15&q=${encodeURIComponent('in:inbox is:unread newer_than:2d')}`);
+        const ids = (r.messages || []).map(m => m.id); const seen = S.seen[a.email] || [];
+        const nuevos = ids.filter(id => !seen.includes(id));
+        S.seen[a.email] = [...new Set([...ids, ...seen])].slice(0, 300); save();
+        if (!a.primed) { a.primed = true; save(); continue; }
+        for (const id of nuevos) {
+          const m = await api(a, `/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`);
+          const from = parseAddr(hdr(m, 'From')); const cli = mailCliente(from.email);
+          if (S.notify !== 'nada' && (S.notify === 'todos' || cli)) avisar(cli ? `✉️ ${cli.nombre} te escribió` : `✉️ Correo de ${from.name}`, hdr(m, 'Subject') || '(sin asunto)', { acc: a.email, id });
+        }
+      } catch (e) {}
+    }
+    updateBadge();
+  }
+  function avisar(titulo, cuerpo, ref) {
+    S.alerts = [{ titulo, cuerpo, ...ref, at: Date.now() }, ...(S.alerts || [])].slice(0, 30); save();
+    toast(`${titulo}: ${cuerpo}`, 'info', 7000);
+    try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo, tag: ref.id, icon: document.querySelector('link[rel=icon]') ? document.querySelector('link[rel=icon]').href : undefined }); n.onclick = () => { window.focus(); location.hash = '#/correo'; setTimeout(() => openMail(ref.acc, ref.id), 300); }; } } catch (e) {}
+    if (curRoute() === 'correo') refresh(true);
+  }
+  function startPolling() { if (polling) clearInterval(polling); polling = setInterval(poll, 120000); setTimeout(poll, 4000); }
+  function remove(email) { const a = S.accounts.find(x => x.email === email); if (a && a.token && window.google && google.accounts) { try { google.accounts.oauth2.revoke(a.token.access_token, () => {}); } catch (e) {} } S.accounts = S.accounts.filter(x => x.email !== email); delete S.seen[email]; save(); }
+  return { get S() { return S; }, save, auth, silentOnGesture, api, refresh, poll, startPolling, remove, tokOk, parseAddr, hdr, get cache() { return cache; }, clearAlerts() { S.alerts = []; save(); updateBadge(); } };
+})();
+const curRoute = () => (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'resumen');
+function mailCliente(email) {
+  email = String(email || '').toLowerCase(); if (!email) return null;
+  const cs = list('clientes');
+  const exact = cs.find(c => String(c.email || '').toLowerCase().split(/[,;\s]+/).includes(email)); if (exact) return exact;
+  const dom = email.split('@')[1] || '';
+  if (!dom || /^(gmail|hotmail|outlook|yahoo|live|icloud|me|msn|prodigy|aol|protonmail)\./.test(dom)) return null;
+  return cs.find(c => String(c.email || '').toLowerCase().endsWith('@' + dom)) || null;
+}
+function updateBadge() {
+  const n = (Mail.S.alerts || []).length; const el = document.querySelector('[data-nav-badge="correo"]');
+  if (el) { el.textContent = n; el.classList.toggle('hidden', !n); }
+}
+const mailFecha = ts => { const d = new Date(ts); const hoy = new Date(); return d.toDateString() === hoy.toDateString() ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : d.toLocaleDateString('es-MX', { day:'numeric', month:'short' }); };
+
+PAGES.correo = () => {
+  if (!Mail.cache.at && !Mail.cache.loading && Mail.S.accounts.some(a => Mail.tokOk(a))) setTimeout(() => Mail.refresh(true), 0);
+  const S = Mail.S, C = Mail.cache;
+  const accs = S.accounts;
+  if (!accs.length) return `<div class="card max-w-2xl space-y-3"><div class="font-bold text-lg flex items-center gap-2">${ic('mail', 'w-5 h-5')}Bandeja de correo</div>
+    <p class="text-sm text-slate-600">Conecta tus cuentas de Gmail para leer y contestar correos aquí, reconocer a tus clientes y crear cotizaciones o proyectos desde un correo. Puedes conectar varias cuentas y se juntan en una sola bandeja.</p>
+    <div class="rounded-xl bg-slate-50 p-3 text-[13px] space-y-1"><b>Antes, una sola vez en Google Cloud (mismo proyecto del Centro de Control):</b><div>1. Menú → APIs y servicios → <b>Biblioteca</b> → busca <b>Gmail API</b> → <b>Habilitar</b>.</div><div>2. <b>Pantalla de consentimiento de OAuth</b> → Usuarios de prueba → agrega tus dos correos.</div><div>3. Al conectar, Google mostrará "Google no verificó esta app": pulsa <b>Configuración avanzada → Ir a…</b> y marca la casilla de Gmail.</div></div>
+    <button class="btn btn-primary" data-act="mail-add">${ic('plus')}Conectar cuenta de Gmail</button></div>`;
+  const f = ui.mailF || 'recibidos';
+  let items = C.list || [];
+  if (f === 'clientes') items = items.filter(m => mailCliente(m.from.email));
+  const exp = accs.filter(a => !Mail.tokOk(a));
+  const alerts = S.alerts || [];
+  return `<div class="space-y-3">
+    ${exp.length ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm flex flex-wrap items-center gap-2">${ic('key-round')}<span class="flex-1">La sesión de ${exp.map(a => `<b>${esc(a.email)}</b>`).join(', ')} expiró (Google la pide cada hora).</span>${exp.map(a => `<button class="btn btn-sm" data-act="mail-reauth" data-v="${esc(a.email)}">Reconectar ${esc(a.email.split('@')[0])}</button>`).join('')}</div>` : ''}
+    ${alerts.length ? `<div class="rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm"><div class="flex items-center justify-between mb-1"><b>${ic('bell-ring')} Avisos de clientes</b><button class="btn btn-ghost btn-sm" data-act="mail-alerts-clear">Marcar vistos</button></div>${alerts.slice(0, 5).map(x => `<button class="block text-left w-full hover:underline" data-act="mail-open" data-acc="${esc(x.acc)}" data-id="${esc(x.id)}">${esc(x.titulo)} · ${esc(x.cuerpo)} <span class="text-slate-500">${mailFecha(x.at)}</span></button>`).join('')}</div>` : ''}
+    <div class="flex flex-wrap gap-2 items-center">
+      <div class="relative flex-1 min-w-[220px]"><input class="inp !pl-9" id="mailQ" placeholder="Buscar en Gmail (remitente, asunto, palabra…)" value="${esc(ui.mailQ || '')}" data-mail-q="1"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">${ic('search', 'w-4 h-4')}</span></div>
+      <select class="inp !w-auto" data-mail-acc="1"><option value="">Todas las cuentas</option>${accs.map(a => `<option value="${esc(a.email)}" ${ui.mailAcc === a.email ? 'selected' : ''}>${esc(a.email)}</option>`).join('')}</select>
+      <button class="btn" data-act="mail-refresh">${ic('refresh-cw')}Actualizar</button><button class="btn btn-primary" data-act="mail-compose">${ic('pen-line')}Redactar</button><button class="btn btn-ghost" data-act="mail-config" title="Cuentas y avisos">${ic('settings')}</button></div>
+    <div class="flex gap-2 flex-wrap">${[['recibidos', 'Recibidos', 'inbox'], ['noleidos', 'No leídos', 'mail'], ['clientes', 'De clientes', 'users'], ['adjuntos', 'Con adjuntos', 'paperclip'], ['enviados', 'Enviados', 'send']].map(([k, l, i]) => `<button class="btn btn-sm ${f === k ? 'btn-dark' : ''}" data-act="mail-f" data-v="${k}">${ic(i)}${l}</button>`).join('')}</div>
+    ${C.err ? `<div class="text-[12px] text-red-600">${esc(C.err)}</div>` : ''}
+    <div class="card !p-0 overflow-hidden">${C.loading && !items.length ? `<div class="p-6 text-center text-sm text-slate-500">Cargando correos…</div>` : items.length ? `<div class="divide-y divide-slate-100">${items.map(m => { const cli = mailCliente(f === 'enviados' ? Mail.parseAddr(m.to).email : m.from.email); return `<button class="w-full text-left px-3 py-2.5 hover:bg-slate-50 flex gap-3 items-start" data-act="mail-open" data-acc="${esc(m.acc)}" data-id="${esc(m.id)}">
+        <span class="mt-1.5 w-2 h-2 rounded-full shrink-0" style="background:${m.unread ? m.color : 'transparent'};box-shadow:inset 0 0 0 1.5px ${m.color}" title="${esc(m.acc)}"></span>
+        <span class="flex-1 min-w-0"><span class="flex justify-between gap-2"><span class="truncate ${m.unread ? 'font-bold' : 'font-medium'}">${esc(f === 'enviados' ? 'Para: ' + Mail.parseAddr(m.to).name : m.from.name)}${cli ? ' ' + badge(cli.nombre.split(' ')[0], '#15803d') : ''}</span><span class="text-[11px] text-slate-500 whitespace-nowrap">${mailFecha(m.ts)}</span></span>
+        <span class="block truncate text-sm ${m.unread ? 'font-semibold' : ''}">${esc(m.subject)}</span><span class="block truncate text-[12px] text-slate-500">${esc(m.snippet)}</span>${accs.length > 1 ? `<span class="text-[10px] text-slate-400">${esc(m.acc)}</span>` : ''}</span></button>`; }).join('')}</div>` : `<div class="p-6 text-center text-sm text-slate-500">${C.at ? 'Sin correos con este filtro.' : 'Pulsa Actualizar para cargar tus correos.'}</div>`}</div>
+    <div class="text-[11px] text-slate-500">Muestra los últimos 60 días (usa el buscador para ir más atrás). Los correos no se guardan en el Centro de Control. Los avisos funcionan mientras el Centro de Control esté abierto en algún dispositivo.</div></div>`;
+};
+
+/* ---------- Leer un correo ---------- */
+function b64urlDecode(s) { s = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); try { const bin = atob(s); const bytes = Uint8Array.from(bin, c => c.charCodeAt(0)); return new TextDecoder('utf-8').decode(bytes); } catch (e) { return ''; } }
+function walkParts(p, out = { html: '', text: '', att: [] }) {
+  if (!p) return out;
+  const mt = p.mimeType || ''; const fn = p.filename || '';
+  if (fn && p.body && (p.body.attachmentId || p.body.data)) out.att.push({ name: fn, mime: mt, size: p.body.size || 0, attId: p.body.attachmentId, data: p.body.data, cid: (((p.headers || []).find(h => /content-id/i.test(h.name)) || {}).value || '').replace(/[<>]/g, '') });
+  else if (mt === 'text/html' && p.body && p.body.data && !out.html) out.html = b64urlDecode(p.body.data);
+  else if (mt === 'text/plain' && p.body && p.body.data && !out.text) out.text = b64urlDecode(p.body.data);
+  (p.parts || []).forEach(x => walkParts(x, out));
+  return out;
+}
+const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+async function openMail(acc, id) {
+  const a = Mail.S.accounts.find(x => x.email === acc); if (!a) return;
+  formCtx = null;
+  openModal(`${modalHead('Correo', acc)}<div class="modal-body"><div class="text-sm text-slate-500">Cargando…</div></div>`, 'xl');
+  let m;
+  try { m = await Mail.api(a, `/messages/${id}?format=full`); }
+  catch (e) { const mb = $('#modalRoot .modal-body'); if (mb) mb.innerHTML = `<div class="text-sm text-red-600">${esc(e.message)}</div>${e.code === 'AUTH' ? `<button class="btn btn-sm mt-2" data-act="mail-reauth" data-v="${esc(acc)}">Reconectar</button>` : ''}`; return; }
+  const H = n => Mail.hdr(m, n); const from = Mail.parseAddr(H('From')); const body = walkParts(m.payload);
+  if ((m.labelIds || []).includes('UNREAD')) { Mail.api(a, `/messages/${id}/modify`, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ removeLabelIds:['UNREAD'] }) }).then(() => { const it = Mail.cache.list.find(x => x.id === id); if (it) it.unread = false; }).catch(() => {}); }
+  Mail.S.alerts = (Mail.S.alerts || []).filter(x => x.id !== id); Mail.save(); updateBadge();
+  const cli = mailCliente(from.email);
+  ui.mailCur = { acc, id, threadId: m.threadId, from, to: H('To'), cc: H('Cc'), subject: H('Subject') || '(sin asunto)', date: H('Date'), msgId: H('Message-ID') || H('Message-Id'), refs: H('References'), text: body.text || (body.html ? body.html.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\n{3,}/g, '\n\n') : m.snippet), att: body.att, clienteId: cli ? cli.id : '' };
+  const html = body.html ? body.html : `<pre style="white-space:pre-wrap;font:14px/1.5 system-ui">${esc(body.text || m.snippet || '')}</pre>`;
+  const safe = `<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank"><style>body{font:14px/1.5 system-ui,Arial,sans-serif;color:#1e293b;margin:12px;word-wrap:break-word}img{max-width:100%;height:auto}</style></head><body>${html.replace(/<script[\s\S]*?<\/script>/gi, '')}</body></html>`;
+  const projs = cli ? list('proyectos').filter(p => p.clienteId === cli.id && p.etapa !== 'Cancelado') : [];
+  const gmailUrl = `https://mail.google.com/mail/?authuser=${encodeURIComponent(acc)}#all/${m.threadId}`;
+  openModal(`${modalHead(ui.mailCur.subject, `${acc}`)}
+  <div class="modal-body space-y-3">
+    <div class="flex flex-wrap items-start justify-between gap-2"><div class="text-sm"><b>${esc(from.name)}</b> <span class="text-slate-500">&lt;${esc(from.email)}&gt;</span>${cli ? ' ' + badge('Cliente: ' + cli.nombre, '#15803d') : ''}<div class="text-[12px] text-slate-500">Para: ${esc(H('To'))}${H('Cc') ? ' · Cc: ' + esc(H('Cc')) : ''} · ${esc(new Date(Number(m.internalDate)).toLocaleString('es-MX'))}</div></div>
+      <a class="btn btn-ghost btn-sm" href="${gmailUrl}" target="_blank" rel="noopener">${ic('external-link')}Abrir en Gmail</a></div>
+    <div class="flex flex-wrap gap-2">
+      <button class="btn btn-primary btn-sm" data-act="mail-reply">${ic('reply')}Responder</button><button class="btn btn-sm" data-act="mail-reply" data-all="1">${ic('reply-all')}Responder a todos</button><button class="btn btn-sm" data-act="mail-fwd">${ic('forward')}Reenviar</button>
+      ${cli ? `<button class="btn btn-sm" data-act="edit-cliente" data-id="${cli.id}">${ic('user')}Ver cliente</button>` : `<button class="btn btn-sm" data-act="mail-mkcli">${ic('user-plus')}Agregar como cliente</button>`}
+      <button class="btn btn-sm" data-act="mail-mkcot">${ic('file-plus')}Crear cotización</button><button class="btn btn-sm" data-act="mail-mkproj">${ic('folder-plus')}Crear proyecto</button><button class="btn btn-sm" data-act="mail-link">${ic('link')}Ligar a proyecto</button></div>
+    ${projs.length ? `<div class="text-[12px] text-slate-600">Proyectos de este cliente: ${projs.slice(0, 5).map(p => `<button class="underline" data-act="open-proyecto" data-id="${p.id}">${esc(p.folio)} ${esc(p.nombre)}</button>`).join(' · ')}</div>` : ''}
+    ${body.att.filter(x => !x.cid || !body.html.includes('cid:' + x.cid)).length ? `<div class="rounded-xl border border-slate-200 p-2"><div class="text-[12px] font-semibold mb-1">${ic('paperclip')} Adjuntos</div><div class="flex flex-wrap gap-2">${body.att.map((x, n) => x.cid && body.html.includes('cid:' + x.cid) ? '' : `<span class="inline-flex items-center gap-1 rounded-lg bg-slate-50 px-2 py-1 text-[12px]">${esc(x.name)} <span class="text-slate-400">${fmtSize(x.size)}</span><button class="btn btn-ghost btn-sm !px-1" data-act="mail-att-dl" data-n="${n}" title="Descargar">${ic('download')}</button><button class="btn btn-ghost btn-sm !px-1" data-act="mail-att-save" data-n="${n}" title="Guardar en un proyecto">${ic('folder-input')}</button></span>`).join('')}</div></div>` : ''}
+    <iframe sandbox="allow-popups allow-popups-to-escape-sandbox" class="w-full rounded-xl border border-slate-200 bg-white" style="height:55vh" srcdoc="${esc(safe)}"></iframe>
+  </div>`, 'xl');
+}
+async function mailAttBlob(n) {
+  const C = ui.mailCur; const x = C && C.att[n]; if (!x) return null;
+  const a = Mail.S.accounts.find(y => y.email === C.acc);
+  let data = x.data; if (!data) data = (await Mail.api(a, `/messages/${C.id}/attachments/${x.attId}`)).data;
+  const bin = atob(String(data).replace(/-/g, '+').replace(/_/g, '/')); const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return new File([bytes], x.name, { type: x.mime || 'application/octet-stream' });
+}
+
+/* ---------- Redactar / responder / reenviar ---------- */
+const MAIL_TPL = [
+  { n:'Enviar cotización', s: c => c ? `Cotización ${c.folio || ''} · ${c.concepto || ''}` : 'Cotización', b: (c, nom) => `Hola${nom ? ' ' + nom : ''}:\n\nTe compartimos la cotización ${c ? c.folio + ' de ' + (c.concepto || '') : ''}${c ? ` por un total de ${money2(cotTotals(c).total)}` : ''}. Va adjunta en PDF.\n\nTiempo de entrega: ${c && c.entregaDias ? c.entregaDias + ' días hábiles' : 'por confirmar'} a partir del anticipo y la aprobación del diseño.\n\nQuedamos atentos a tus comentarios.\n\nSaludos,\n${(db.settings.usuario || 'Juan Carlos')}\n${brDatos().empresa} · ${brDatos().tel}` },
+  { n:'Seguimiento de cotización', s: () => 'Seguimiento a tu cotización', b: (c, nom) => `Hola${nom ? ' ' + nom : ''}:\n\nTe escribo para dar seguimiento a la cotización que te enviamos. ¿Tienes alguna duda o ajuste que quieras hacer? Con gusto la adaptamos.\n\nSaludos,\n${db.settings.usuario || 'Juan Carlos'}\n${brDatos().empresa}` },
+  { n:'Confirmar pedido', s: () => 'Confirmación de tu pedido', b: (c, nom) => `Hola${nom ? ' ' + nom : ''}:\n\nConfirmamos tu pedido. En cuanto recibamos el anticipo iniciamos producción y te avisamos la fecha de entrega.\n\nGracias por tu confianza.\n${brDatos().empresa} · ${brDatos().tel}` },
+  { n:'Pedido listo', s: () => 'Tu pedido está listo', b: (c, nom) => `Hola${nom ? ' ' + nom : ''}:\n\nTu pedido ya está listo. Puedes recogerlo en ${brDatos().dir}, o dinos si prefieres envío.\n\nSaludos,\n${brDatos().empresa}` }
+];
+function openCompose(opts = {}) {
+  const accs = Mail.S.accounts; if (!accs.length) { toast('Conecta una cuenta de Gmail primero', 'error'); return; }
+  const C = opts.reply || null;
+  ui.compose = { att: [], reply: C, fwdAtt: opts.fwdAtt || [] };
+  const from = opts.from || (C && C.acc) || (db.settings.mail || {}).predeterminada || accs[0].email;
+  const cots = list('cotizaciones').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 60);
+  formCtx = null;
+  openModal(`${modalHead(opts.title || 'Nuevo correo', '')}
+  <div class="modal-body space-y-3" id="cmpBox">
+    <div class="grid sm:grid-cols-2 gap-3"><label class="block"><span class="lbl">De</span><select class="inp" id="cmpFrom">${accs.map(a => `<option ${a.email === from ? 'selected' : ''}>${esc(a.email)}</option>`).join('')}</select></label>
+      <label class="block"><span class="lbl">Plantilla</span><select class="inp" id="cmpTpl" data-cmp-tpl="1"><option value="">— Ninguna —</option>${MAIL_TPL.map((t, i) => `<option value="${i}">${esc(t.n)}</option>`).join('')}</select></label></div>
+    <label class="block"><span class="lbl">Para</span><input class="inp" id="cmpTo" list="cmpDl" value="${esc(opts.to || '')}" placeholder="correo@cliente.com (separa varios con coma)"><datalist id="cmpDl">${list('clientes').filter(c => c.email).map(c => `<option value="${esc(c.email)}">${esc(c.nombre)}</option>`).join('')}</datalist></label>
+    <label class="block"><span class="lbl">Cc (opcional)</span><input class="inp" id="cmpCc" value="${esc(opts.cc || '')}"></label>
+    <label class="block"><span class="lbl">Asunto</span><input class="inp" id="cmpSub" value="${esc(opts.subject || '')}"></label>
+    <label class="block"><span class="lbl">Cotización para la plantilla (opcional)</span><select class="inp" id="cmpCot"><option value="">—</option>${cots.map(c => `<option value="${c.id}" ${opts.cotId === c.id ? 'selected' : ''}>${esc(c.folio || '')} · ${esc(String(c.concepto || '').slice(0, 50))}</option>`).join('')}</select></label>
+    <label class="block"><span class="lbl">Mensaje</span><textarea class="inp" id="cmpBody" rows="10">${esc(opts.body || '')}</textarea></label>
+    <div class="flex flex-wrap items-center gap-2"><label class="btn btn-sm cursor-pointer">${ic('paperclip')}Adjuntar archivos<input type="file" multiple class="hidden" data-cmp-att="1"></label>
+      <button class="btn btn-sm" data-act="cmp-cotpdf">${ic('file-text')}Adjuntar PDF de la cotización</button><span id="cmpAtt" class="text-[12px] text-slate-600"></span></div>
+    <div class="text-[11px] text-slate-500">Se envía desde tu Gmail y queda en tu carpeta de Enviados.${C ? ' Se agrega a la misma conversación.' : ''}</div>
+  </div>
+  <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="cmp-send">${ic('send')}Enviar</button></div>`, 'lg');
+  cmpAttList();
+}
+function cmpAttList() { const el = $('#cmpAtt'); if (!el) return; const all = [...ui.compose.fwdAtt.map(f => f.name), ...ui.compose.att.map(f => f.name)]; el.innerHTML = all.length ? all.map((n, i) => `<span class="inline-flex items-center gap-1 bg-slate-100 rounded px-2 py-0.5 mr-1">${esc(n)}</span>`).join('') + ` <button class="underline" data-act="cmp-att-clear">quitar</button>` : ''; }
+const b64 = buf => { let s = ''; const b = new Uint8Array(buf); for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+const b64Utf8 = str => b64(new TextEncoder().encode(str));
+const encHeader = s => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64Utf8(s)}?=`;
+async function buildMime({ from, to, cc, subject, body, files, inReplyTo, references }) {
+  const bnd = 'ccmx_' + Math.random().toString(36).slice(2);
+  const head = [`From: ${from}`, `To: ${to}`, ...(cc ? [`Cc: ${cc}`] : []), `Subject: ${encHeader(subject)}`, 'MIME-Version: 1.0', ...(inReplyTo ? [`In-Reply-To: ${inReplyTo}`, `References: ${[references, inReplyTo].filter(Boolean).join(' ')}`] : [])];
+  const textPart = `Content-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64Utf8(body).replace(/.{76}/g, '$&\r\n')}`;
+  let mime;
+  if (!files.length) mime = head.join('\r\n') + '\r\n' + textPart;
+  else {
+    const parts = [textPart];
+    for (const f of files) { const data = b64(await f.arrayBuffer()).replace(/.{76}/g, '$&\r\n'); parts.push(`Content-Type: ${f.type || 'application/octet-stream'}; name="${encHeader(f.name)}"\r\nContent-Disposition: attachment; filename="${encHeader(f.name)}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${data}`); }
+    mime = head.join('\r\n') + `\r\nContent-Type: multipart/mixed; boundary="${bnd}"\r\n\r\n` + parts.map(p => `--${bnd}\r\n${p}`).join('\r\n') + `\r\n--${bnd}--`;
+  }
+  return b64Utf8(mime).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function cmpSend() {
+  const from = $('#cmpFrom').value; const a = Mail.S.accounts.find(x => x.email === from);
+  const to = $('#cmpTo').value.trim(); const sub = $('#cmpSub').value.trim(); const body = $('#cmpBody').value;
+  if (!to || !/@/.test(to)) { toast('Escribe el correo del destinatario', 'error'); return; }
+  const files = [...ui.compose.fwdAtt, ...ui.compose.att];
+  if (files.reduce((s, f) => s + f.size, 0) > 24 * 1048576) { toast('Los adjuntos superan 24 MB (límite de Gmail)', 'error'); return; }
+  const R = ui.compose.reply;
+  const btn = $('[data-act="cmp-send"]'); if (btn) { btn.disabled = true; btn.lastChild.textContent = 'Enviando…'; }
+  try {
+    const raw = await buildMime({ from, to, cc: $('#cmpCc').value.trim(), subject: sub || '(sin asunto)', body, files, inReplyTo: R && R.msgId, references: R && R.refs });
+    const res = await Mail.api(a, '/messages/send', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ raw, ...(R && R.threadId && R.acc === from ? { threadId: R.threadId } : {}) }) });
+    const cli = mailCliente(to.split(',')[0].trim());
+    if (cli) upsert('clientes', { id: cli.id, ultimoContacto: today(), bitacora: [...(cli.bitacora || []), { texto: `Correo enviado: ${sub}`, at: Date.now(), device: deviceLabel() }] }, { silent:true });
+    const cotId = $('#cmpCot') && $('#cmpCot').value; if (cotId) { const c = getRec('cotizaciones', cotId); if (c && ['Borrador', ''].includes(c.estado || '')) upsert('cotizaciones', { id: c.id, estado:'Enviada' }, { silent:true }); }
+    closeModal(); toast('Correo enviado', 'ok'); if (curRoute() === 'correo') Mail.refresh(true);
+    return res;
+  } catch (e) { toast('No se envió: ' + e.message, 'error', 7000); if (btn) { btn.disabled = false; btn.lastChild.textContent = 'Enviar'; } if (e.code === 'AUTH') { closeModal(); render(); } }
+}
+/* PDF de cotización: se genera con la papelería de marca y se adjunta como archivo .html imprimible
+   (los navegadores no generan PDF sin diálogo de impresión). */
+function cotAttachment(cotId) {
+  const c = getRec('cotizaciones', cotId); if (!c) return null;
+  let html = '';
+  const realOpen = window.brOpen; window.brOpen = h => { html = h; return null; };
+  try { cotPrint(cotId); } finally { window.brOpen = realOpen; }
+  html = html.replace(/<script>\(document\.fonts[\s\S]*?<\/script>/, '').replace('<div class="acciones">', '<div class="acciones" style="display:none">');
+  return new File([html], `Cotizacion ${c.folio || ''} - ${brDatos().empresa}.html`.replace(/[\\/:*?"<>|]+/g, '-'), { type:'text/html' });
+}
+
+/* ---------- Configuración de cuentas ---------- */
+function openMailConfig() {
+  const S = Mail.S; formCtx = null;
+  const perm = 'Notification' in window ? Notification.permission : 'no';
+  openModal(`${modalHead('Cuentas de correo y avisos', 'Las sesiones de Gmail se guardan solo en este dispositivo')}
+  <div class="modal-body space-y-3">
+    ${S.accounts.map(a => `<div class="flex items-center gap-3 rounded-xl border border-slate-200 p-3"><span class="w-3 h-3 rounded-full" style="background:${a.color}"></span><div class="flex-1 min-w-0"><div class="font-semibold truncate">${esc(a.email)}</div><div class="text-[11px] ${Mail.tokOk(a) ? 'text-green-700' : 'text-amber-700'}">${Mail.tokOk(a) ? 'Conectada' : 'Sesión expirada'}</div></div>
+      <label class="text-[12px] flex items-center gap-1"><input type="radio" name="mailDef" data-mail-def="${esc(a.email)}" ${((db.settings.mail || {}).predeterminada || S.accounts[0].email) === a.email ? 'checked' : ''}>Enviar por defecto</label>
+      ${Mail.tokOk(a) ? '' : `<button class="btn btn-sm" data-act="mail-reauth" data-v="${esc(a.email)}">Reconectar</button>`}<button class="btn btn-ghost btn-sm" data-act="mail-remove" data-v="${esc(a.email)}" title="Quitar">${ic('trash-2')}</button></div>`).join('')}
+    <button class="btn" data-act="mail-add">${ic('plus')}Conectar otra cuenta de Gmail</button>
+    <div class="rounded-xl bg-slate-50 p-3 space-y-2"><div class="font-semibold text-sm">Avisos</div>
+      <label class="flex items-center gap-2 text-sm"><input type="radio" name="mailNot" data-mail-not="clientes" ${S.notify === 'clientes' ? 'checked' : ''}>Avisarme solo cuando escriba un cliente registrado (o alguien de su empresa)</label>
+      <label class="flex items-center gap-2 text-sm"><input type="radio" name="mailNot" data-mail-not="todos" ${S.notify === 'todos' ? 'checked' : ''}>Avisarme de todos los correos nuevos</label>
+      <label class="flex items-center gap-2 text-sm"><input type="radio" name="mailNot" data-mail-not="nada" ${S.notify === 'nada' ? 'checked' : ''}>No avisar</label>
+      <div class="text-[12px] text-slate-600">Notificaciones del sistema: <b>${perm === 'granted' ? 'activadas' : perm === 'denied' ? 'bloqueadas en este navegador' : perm === 'no' ? 'no disponibles' : 'sin activar'}</b> ${perm === 'default' ? `<button class="btn btn-sm ml-1" data-act="mail-notif">${ic('bell')}Activar</button>` : ''}</div>
+      <div class="text-[11px] text-slate-500">El Centro de Control revisa cada 2 minutos mientras está abierto (en la compu, tableta o celular). Con la app cerrada no puede avisar; para eso usa también las notificaciones de la app de Gmail.</div></div>
+  </div><div class="modal-foot"><button class="btn btn-primary" data-act="modal-close">Listo</button></div>`, 'lg');
+}
+
+
+Object.assign(H, {
+  'mail-add': async () => { try { const a = await Mail.auth('', true); toast(`Conectada ${a.email}`, 'ok'); closeModal(); location.hash = '#/correo'; render(); Mail.refresh(); Mail.poll(); } catch (e) { toast(e.message, 'error', 7000); } },
+  'mail-reauth': async el => { try { await Mail.auth(el.dataset.v, false); toast('Sesión renovada', 'ok'); render(); Mail.refresh(); } catch (e) { try { await Mail.auth(el.dataset.v, true); render(); Mail.refresh(); } catch (e2) { toast(e2.message, 'error', 7000); } } },
+  'mail-remove': el => { if (!confirm(`¿Quitar ${el.dataset.v} de la bandeja? (Tus correos no se borran)`)) return; Mail.remove(el.dataset.v); closeModal(); render(); Mail.refresh(true); },
+  'mail-refresh': () => Mail.refresh(),
+  'mail-f': el => { ui.mailF = el.dataset.v; Mail.refresh(); },
+  'mail-open': el => openMail(el.dataset.acc, el.dataset.id),
+  'mail-alerts-clear': () => { Mail.clearAlerts(); render(); },
+  'mail-config': () => openMailConfig(),
+  'mail-notif': async () => { try { await Notification.requestPermission(); } catch (e) {} openMailConfig(); },
+  'mail-compose': () => openCompose({}),
+  'mail-reply': el => { const C = ui.mailCur; if (!C) return; const me = C.acc;
+    let to = C.from.email; let cc = '';
+    if (el.dataset.all) { const others = [C.to, C.cc].join(',').split(',').map(x => Mail.parseAddr(x).email).filter(x => x && x !== me && x !== C.from.email); cc = [...new Set(others)].join(', '); }
+    const quote = `\n\n\nEl ${C.date}, ${C.from.name} <${C.from.email}> escribió:\n` + String(C.text || '').split('\n').map(l => '> ' + l).join('\n');
+    openCompose({ title: 'Responder', reply: C, from: me, to, cc, subject: /^re:/i.test(C.subject) ? C.subject : 'Re: ' + C.subject, body: quote }); },
+  'mail-fwd': async () => { const C = ui.mailCur; if (!C) return; const files = []; for (let n = 0; n < C.att.length; n++) { try { const f = await mailAttBlob(n); if (f) files.push(f); } catch (e) {} }
+    openCompose({ title: 'Reenviar', from: C.acc, subject: /^(fw|fwd|rv):/i.test(C.subject) ? C.subject : 'Fwd: ' + C.subject, body: `\n\n---------- Mensaje reenviado ----------\nDe: ${C.from.name} <${C.from.email}>\nFecha: ${C.date}\nAsunto: ${C.subject}\nPara: ${C.to}\n\n${C.text || ''}`, fwdAtt: files }); },
+  'mail-mkcli': () => { const C = ui.mailCur; if (!C) return; const id = upsert('clientes', { nombre: C.from.name || C.from.email, email: C.from.email, etapa:'Prospecto', origen:'Correo', notas:`Primer contacto por correo: ${C.subject}`, bitacora:[] }, { silent:true }); ui.mailCur.clienteId = id; toast('Cliente agregado', 'ok'); openClienteForm(id); },
+  'mail-mkcot': () => { const C = ui.mailCur; if (!C) return; let cid = C.clienteId || (mailCliente(C.from.email) || {}).id; if (!cid) cid = upsert('clientes', { nombre: C.from.name || C.from.email, email: C.from.email, etapa:'Prospecto', origen:'Correo', bitacora:[] }, { silent:true }); openCotForm(null, { clienteId: cid, concepto: C.subject.replace(/^(re|fw|fwd|rv):\s*/i, '').slice(0, 90), notas: `Solicitud recibida por correo (${C.acc}):\n${String(C.text || '').slice(0, 800)}` }); },
+  'mail-mkproj': () => { const C = ui.mailCur; if (!C) return; let cid = C.clienteId || (mailCliente(C.from.email) || {}).id; if (!cid) cid = upsert('clientes', { nombre: C.from.name || C.from.email, email: C.from.email, etapa:'Cliente', origen:'Correo', bitacora:[] }, { silent:true }); openProyectoForm(null, { clienteId: cid, nombre: C.subject.replace(/^(re|fw|fwd|rv):\s*/i, '').slice(0, 90), notas: `Origen: correo de ${C.from.name} (${C.from.email}) · ${C.subject}\n${String(C.text || '').slice(0, 600)}` }); },
+  'mail-link': () => mailPickProject('link'),
+  'mail-att-save': el => mailPickProject('att', +el.dataset.n),
+  'mail-att-dl': async el => { try { const f = await mailAttBlob(+el.dataset.n); if (!f) return; const u = URL.createObjectURL(f); const a = document.createElement('a'); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); } catch (e) { toast(e.message, 'error'); } },
+  'mail-pick-go': async el => { const C = ui.mailCur; const p = getRec('proyectos', el.dataset.id); if (!C || !p) return; const link = `https://mail.google.com/mail/?authuser=${encodeURIComponent(C.acc)}#all/${C.threadId}`;
+    if (el.dataset.mode === 'link') { upsert('proyectos', { id:p.id, correos:[...(p.correos || []), { asunto:C.subject, de:C.from.email, cuenta:C.acc, threadId:C.threadId, link, at:Date.now() }], bitacora:[...(p.bitacora || []), { texto:`Correo ligado: "${C.subject}" de ${C.from.email}`, at:Date.now(), device:deviceLabel() }] }); toast(`Correo ligado a ${p.folio}`, 'ok'); closeModal(); return; }
+    try { Sync.setStatus('saving', 'Guardando adjunto…'); const f = await mailAttBlob(+el.dataset.n); const meta = await Sync.uploadFile(f, { prefix: p.folio, description:`Adjunto de correo "${C.subject}" (${C.from.email})` }); const cur = getRec('proyectos', p.id); upsert('proyectos', { id:p.id, adjuntos:[...(cur.adjuntos || []), meta], bitacora:[...(cur.bitacora || []), { texto:`Adjunto guardado desde correo: ${f.name}`, at:Date.now(), device:deviceLabel() }] }); toast(`${f.name} guardado en ${p.folio}`, 'ok'); closeModal(); }
+    catch (e) { toast('No se guardó: ' + e.message, 'error', 6000); } finally { Sync.setStatus(Sync.computeIdle()); } },
+  'cmp-send': () => cmpSend(),
+  'cmp-att-clear': () => { ui.compose.att = []; ui.compose.fwdAtt = []; cmpAttList(); },
+  'cmp-cotpdf': () => { const id = $('#cmpCot').value; if (!id) { toast('Elige primero la cotización en la lista', 'error'); return; } const f = cotAttachment(id); if (f) { ui.compose.att.push(f); cmpAttList(); toast('Cotización adjunta (archivo con tu papelería; el cliente la abre y la imprime o guarda en PDF)', 'ok', 5000); } }
+});
+function mailPickProject(mode, n) {
+  const C = ui.mailCur; if (!C) return;
+  const cid = C.clienteId || (mailCliente(C.from.email) || {}).id;
+  const ps = list('proyectos').filter(p => p.etapa !== 'Cancelado').sort((a, b) => ((b.clienteId === cid) - (a.clienteId === cid)) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 80);
+  openModal(`${modalHead(mode === 'link' ? 'Ligar correo a un proyecto' : 'Guardar adjunto en un proyecto', C.subject)}<div class="modal-body space-y-2">${ps.map(p => `<button class="w-full text-left rounded-xl border border-slate-200 px-3 py-2 hover:bg-slate-50" data-act="mail-pick-go" data-mode="${mode}" data-n="${n ?? ''}" data-id="${p.id}"><b class="text-sm">${esc(p.folio)} · ${esc(p.nombre)}</b><div class="text-[11px] text-slate-500">${esc(clientName(p))} · ${esc(p.etapa)}${p.clienteId === cid && cid ? ' · mismo cliente' : ''}</div></button>`).join('') || emptyState('No hay proyectos activos.')}</div><div class="modal-foot"><button class="btn" data-act="mail-open" data-acc="${esc(C.acc)}" data-id="${esc(C.id)}">Regresar al correo</button></div>`, 'lg');
+}
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -3761,6 +4107,7 @@ document.addEventListener('input', e => {
   if (t.dataset.lgk != null && t.closest('#lgForm')) { t.dataset.touched = '1'; legalGenCount(); if ($('#lgPreview') && $('#lgPreview').innerHTML) legalGenPreview(); }
   if (t.dataset.qlSearch) { const q = t.value.toLowerCase().trim(); $$('#qlList [data-q]').forEach(b => { b.style.display = !q || b.dataset.q.includes(q) ? '' : 'none'; }); return; }
   if (t.dataset.expAvance) { const lbl = $('#exp_av_txt'); if (lbl) lbl.textContent = t.value + '%'; }
+  if (t.dataset.mailQ) { clearTimeout(ui.mailQT); ui.mailQT = setTimeout(() => { ui.mailQ = t.value.trim(); Mail.refresh(); }, 700); return; }
   if (t.dataset.pos) { const k = { desc:'posDesc', rec:'posRec', ref:'posRef' }[t.dataset.pos]; if (k) { ui[k] = t.value; const box = $('#posTotals'); if (box) box.innerHTML = posTotalsHTML(); const b = $('[data-act="pos-cobrar"]'); if (b) b.lastChild.textContent = 'Cobrar ' + money2(cartTotals().total); } }
   if (t.dataset.corte) { if (t.dataset.corte === 'fondo') ui.corteFondo = t.value; if (t.dataset.corte === 'contado') ui.corteContado = t.value; const f = ($('#corteFecha') || {}).value || today(); const ef = list('ventasPos').filter(v => v.fecha === f && v.estado !== 'Cancelada' && v.metodo === 'Efectivo').reduce((s, v) => s + num(v.total), 0); const r = $('#corteRes'); if (r) r.innerHTML = corteRes(ef, num(ui.corteFondo)); }
 });
@@ -3781,6 +4128,11 @@ document.addEventListener('change', e => {
   if (t.dataset.hjPrio) { const p = getRec('hjPedidos', t.dataset.hjPrio); if (p) { upsert('hjPedidos', { id:p.id, prioridad:t.value, bitacora: hjLog(p, `Prioridad: ${t.value}`) }, { silent:true }); render(); openHJ(p.id); } return; }
   if (t.dataset.lgCtx) { legalGenFill(); return; }
   if (t.dataset.pos === 'cli') { ui.posCli = t.value; return; }
+  if (t.dataset.mailAcc) { ui.mailAcc = t.value; Mail.refresh(); return; }
+  if (t.dataset.mailDef) { updateSettings({ mail: { ...(db.settings.mail || {}), predeterminada: t.dataset.mailDef } }); toast('Cuenta predeterminada guardada', 'ok'); return; }
+  if (t.dataset.mailNot) { Mail.S.notify = t.dataset.mailNot; Mail.save(); return; }
+  if (t.dataset.cmpAtt && t.files) { ui.compose.att.push(...t.files); t.value = ''; cmpAttList(); return; }
+  if (t.dataset.cmpTpl) { const T = MAIL_TPL[+t.value]; if (!T) return; const c = getRec('cotizaciones', $('#cmpCot').value); const cli = mailCliente(($('#cmpTo').value || '').split(',')[0].trim()) || (c && getRec('clientes', c.clienteId)); if (c && !$('#cmpTo').value && cli && cli.email) $('#cmpTo').value = cli.email; $('#cmpSub').value = T.s(c); const nom = cli ? String(cli.nombre).split(' ')[0] : ''; $('#cmpBody').value = T.b(c, nom) + ($('#cmpBody').value.startsWith('\n') ? $('#cmpBody').value : ''); return; }
   if (t.dataset.corte === 'fecha') { openCorte(t.value); return; }
   if (t.dataset.catFoto && t.files && t.files[0]) { catFotoUpload(t.dataset.catFoto, t.files[0]); return; }
   if (t.dataset.pedEstado) { setPedidoEstado(t.dataset.pedEstado, t.value); return; }
@@ -3798,7 +4150,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'hjNote') { e.preventDefault(); const b = $('[data-act="hj-note"]'); b && H['hj-note'](b); }
   if (e.key === 'Enter' && e.target.closest && e.target.closest('#modalForm') && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') e.preventDefault();
 });
-document.addEventListener('pointerdown', () => Sync.trySilentOnGesture(), { capture:true });
+document.addEventListener('pointerdown', () => { Sync.trySilentOnGesture(); Mail.silentOnGesture(); }, { capture:true });
+Mail.startPolling();
 window.addEventListener('hashchange', () => { closeModal(); render(); window.scrollTo(0, 0); });
 window.addEventListener('online', () => { Sync.setStatus(Sync.computeIdle()); Sync.syncNow(); });
 window.addEventListener('offline', () => Sync.setStatus('offline'));
