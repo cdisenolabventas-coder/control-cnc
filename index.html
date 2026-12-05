@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -134,7 +134,7 @@ const MULTIPART_LIMIT = 5 * 1024 * 1024;        // > 5 MB → subida reanudable
 const TOMBSTONE_TTL = 90 * 24 * 3600 * 1000;     // registros borrados se purgan a los 90 días
 const POLL_MS = 30000;                            // revisión de cambios remotos
 
-const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal'];
+const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos'];
 const PROCESOS = ['Router CNC','Láser CO₂','Carpintería','Impresión 3D','Herrería','Mixto'];
 const ETAPAS = ['Cotización','Aprobado','Diseño','Producción','Acabado','Listo para entregar','Entregado','Cancelado'];
 const ETAPAS_TALLER = ['Aprobado','Diseño','Producción','Acabado','Listo para entregar'];
@@ -558,9 +558,46 @@ const Sync = (() => {
   }
   function folderLink() { return st.folderId ? `https://drive.google.com/drive/folders/${st.folderId}` : null; }
 
+  /* ---------- Publicación pública para la página web ---------- */
+  async function publicFolder() {
+    await ensureFiles();
+    if (st.publicFolderId) { try { const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(st.publicFolderId)}?fields=id,trashed`); const j = await r.json(); if (!j.trashed) return st.publicFolderId; } catch (e) { if (e.code !== 'HTTP') throw e; } }
+    st.publicFolderId = await findOrCreateFolder('Web publica', st.folderId); save(); return st.publicFolderId;
+  }
+  async function makePublic(id) {
+    await gfetch(`${DRIVE}/files/${encodeURIComponent(id)}/permissions?fields=id`, { method:'POST', headers:{ 'Content-Type':'application/json; charset=UTF-8' }, body: JSON.stringify({ role:'reader', type:'anyone', allowFileDiscovery:false }) });
+  }
+  async function publishPublic(obj) {
+    const folder = await publicFolder();
+    const body = JSON.stringify(obj);
+    let id = st.publicFileId || null;
+    if (id) { try { const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(id)}?fields=id,trashed`); const j = await r.json(); if (j.trashed) id = null; } catch (e) { if (e.code === 'HTTP') id = null; else throw e; } }
+    if (!id) {
+      const q = `name='catalogo_publico.json' and '${qEsc(folder)}' in parents and trashed=false`;
+      const r = await gfetch(`${DRIVE}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1&spaces=drive`); const j = await r.json();
+      if (j.files && j.files.length) id = j.files[0].id;
+    }
+    if (id) {
+      const m = multipart({ mimeType:'application/json' }, body, 'application/json; charset=UTF-8');
+      await gfetch(`${UPLOAD}/files/${encodeURIComponent(id)}?uploadType=multipart&fields=id`, { method:'PATCH', headers: m.headers, body: m.body });
+    } else {
+      const m = multipart({ name:'catalogo_publico.json', mimeType:'application/json', parents:[folder], description:'Catálogo público de la página web. Lo genera el Centro de Control; no editar a mano.' }, body, 'application/json; charset=UTF-8');
+      const r = await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method:'POST', headers: m.headers, body: m.body }); id = (await r.json()).id;
+    }
+    await makePublic(id);
+    st.publicFileId = id; save(); return { id };
+  }
+  async function uploadPublicImage(file, base) {
+    const folder = await publicFolder();
+    const type = file.type || 'image/jpeg';
+    const m = multipart({ name: `${base || 'foto'}__${Date.now().toString(36)}.${type.split('/')[1] || 'jpg'}`, parents:[folder] }, file, type);
+    const r = await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method:'POST', headers: m.headers, body: m.body });
+    const id = (await r.json()).id; await makePublic(id); return { id };
+  }
+
   return {
     get state() { return st; }, get status() { return status; }, get statusMsg() { return statusMsg; },
-    hasToken, connect, disconnect, syncNow, markDirty, uploadFile, trashFile, setStatus, computeIdle,
+    hasToken, connect, disconnect, syncNow, markDirty, uploadFile, trashFile, setStatus, computeIdle, publishPublic, uploadPublicImage,
     trySilentOnGesture, resetLink, folderLink, waitGIS, initClient, schedule
   };
 })();
@@ -594,6 +631,7 @@ function eventsByDate() {
   list('cotizaciones').forEach(c => { if (c.estado === 'Enviada') add(c.vigencia, { kind:'cot', id:c.id, title:`Vence cotización ${c.folio}`, done:false, color:'#7c3aed' }); });
   list('legal').forEach(d => { if (d.estado !== 'Archivado' && isYMD(d.revision)) add(d.revision, { kind:'legal', id:d.id, title:`Revisión legal · ${d.titulo}`, done:false, color:'#7c3aed', tipo:'Revisión legal' }); });
   list('hjPedidos').forEach(p => { if (p.etapa !== 'Cancelado') add(p.fechaEntrega, { kind:'hj', id:p.id, title:`Hebillas JA · ${p.titulo} (${hjPendiente(p)} pend.)`, done: p.etapa === 'Entregado', color: p.etapa === 'Entregado' ? '#94a3b8' : '#0891b2' }); });
+  list('citas').forEach(c => { if (!['Cancelada', 'No asistió'].includes(c.estado)) add(c.fecha, { kind:'cita', id:c.id, title:`Cita · ${c.tipo} · ${c.nombre || ''}`, hora:c.hora, tipo:c.estado, done:c.estado === 'Realizada', color: c.estado === 'Solicitada' ? '#d97706' : '#0891b2' }); });
   Object.values(map).forEach(arr => arr.sort((a, b) => String(a.hora || '99').localeCompare(String(b.hora || '99'))));
   return map;
 }
@@ -626,7 +664,11 @@ const NAV = [
   { id:'compras', label:'Compras', icon:'shopping-cart', group:'Operación' },
   { id:'finanzas', label:'Finanzas', icon:'wallet', group:'Operación' },
   { id:'agenda', label:'Agenda', icon:'calendar-days', group:'Operación' },
-  { id:'catalogo', label:'Catálogo y costos', icon:'package', group:'Operación' },
+  { id:'catalogo', label:'Catálogo maestro', icon:'package', group:'Comercial' },
+  { id:'inventario', label:'Inventario', icon:'warehouse', group:'Comercial' },
+  { id:'pos', label:'Punto de venta', icon:'scan-barcode', group:'Comercial' },
+  { id:'tienda', label:'Tienda y página web', icon:'globe', group:'Comercial' },
+  { id:'citas', label:'Citas y reservas', icon:'calendar-clock', group:'Comercial' },
   { id:'legal', label:'Legal', icon:'scale', group:'Operación' },
   { id:'bitacora', label:'Bitácora por área', icon:'notebook-pen', group:'Operación' },
   { id:'ajustes', label:'Drive, respaldo y ajustes', icon:'settings', group:'Sistema' }
@@ -791,13 +833,27 @@ function dayPanelHTML() {
     ${e.length ? `<div class="space-y-2">${e.map(x => eventRow(x)).join('')}</div>` : `<div class="text-sm text-slate-400 py-3">Sin compromisos este día.</div>`}</div>`;
 }
 function eventRow(x) {
-  const act = x.kind === 'aviso' ? 'edit-aviso' : x.kind === 'entrega' ? 'open-proyecto' : x.kind === 'hj' ? 'open-hj' : x.kind === 'legal' ? 'legal-view' : 'edit-cotizacion';
+  const act = x.kind === 'aviso' ? 'edit-aviso' : x.kind === 'entrega' ? 'open-proyecto' : x.kind === 'hj' ? 'open-hj' : x.kind === 'legal' ? 'legal-view' : x.kind === 'cita' ? 'cita-edit' : 'edit-cotizacion';
   return `<div class="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
     ${x.kind === 'aviso' ? `<button data-act="toggle-aviso" data-id="${x.id}" class="shrink-0 ${x.done ? 'text-green-600' : 'text-slate-300'}" aria-label="Completar">${ic(x.done ? 'circle-check' : 'circle', 'w-5 h-5')}</button>` : `<span class="status-dot" style="background:${x.color}"></span>`}
     <button data-act="${act}" data-id="${x.id}" class="flex-1 min-w-0 text-left"><div class="text-sm font-medium truncate ${x.done ? 'line-through text-slate-400' : ''}">${esc(x.title)}</div><div class="text-[11px] text-slate-500">${x.hora ? esc(x.hora) + ' · ' : ''}${x.tipo ? esc(x.tipo) : x.kind === 'entrega' ? 'Entrega de proyecto' : x.kind === 'hj' ? 'Entrega Hebillas JA' : 'Cotización'}</div></button></div>`;
 }
 
 /* ============================== PÁGINAS ============================== */
+function comResumen() {
+  const pn = list('pedidos').filter(p => p.estado === 'Nuevo').length, cs = list('citas').filter(c => c.estado === 'Solicitada').length;
+  const hoy = list('ventasPos').filter(v => v.fecha === today() && v.estado !== 'Cancelada');
+  const sm = stockMap(); const bajos = list('catalogo').filter(i => !i.sobrePedido && num(i.minimo) > 0 && stockOf(i.id, sm) <= num(i.minimo)).length;
+  const prox = list('citas').filter(c => c.fecha === today() && ['Confirmada', 'Solicitada'].includes(c.estado)).sort((a, b) => a.hora.localeCompare(b.hora));
+  if (!pn && !cs && !hoy.length && !bajos && !prox.length) return '';
+  const chip = (href, icon, txt, color) => `<a href="${href}" class="card !p-3 flex items-center gap-3 hover:border-brand-300"><span style="color:${color}">${ic(icon, 'w-5 h-5')}</span><span class="text-sm font-semibold">${txt}</span></a>`;
+  return `<div class="grid grid-cols-2 lg:grid-cols-5 gap-3">${[
+    pn ? chip('#/tienda', 'inbox', `${pn} pedido(s) web nuevos`, '#d97706') : '',
+    cs ? chip('#/citas', 'bell-ring', `${cs} cita(s) por confirmar`, '#d97706') : '',
+    prox.length ? chip('#/citas', 'calendar-clock', `Hoy: ${prox.map(c => c.hora + ' ' + (c.nombre || '')).join(', ')}`.slice(0, 60), '#0891b2') : '',
+    hoy.length ? chip('#/pos', 'scan-barcode', `Mostrador hoy: ${money(hoy.reduce((s, v) => s + num(v.total), 0))}`, '#15803d') : '',
+    bajos ? chip('#/inventario', 'triangle-alert', `${bajos} artículo(s) bajo mínimo`, '#b91c1c') : ''].join('')}</div>`;
+}
 PAGES.resumen = () => {
   const k = kpis();
   const act = list('proyectos').filter(isActive).sort((a, b) => String(a.fechaEntrega || '9999').localeCompare(String(b.fechaEntrega || '9999')));
@@ -812,6 +868,7 @@ PAGES.resumen = () => {
       <div><h1 class="text-2xl font-extrabold">Hola, ${esc(db.settings.usuario || '')}</h1><p class="text-slate-500 text-sm" id="liveClock">${clockText()}</p></div>
       <div class="flex gap-2 flex-wrap"><button class="btn" data-act="new-cotizacion">${ic('file-plus')}Cotización</button><button class="btn btn-primary" data-act="new-proyecto">${ic('plus')}Nuevo proyecto</button></div>
     </div>
+    ${comResumen()}
     ${empty ? `<div class="card">${emptyState('Aún no hay datos en este dispositivo. Si ya usas la app en otro equipo, conecta Google Drive y se descargará todo automáticamente.', `<button class="btn" data-act="seed">${ic('database')}Cargar los 6 proyectos del sistema anterior</button>`)}</div>` : ''}
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       ${kpiCard('Proyectos activos', k.activos, 'Cotización a entrega', 'folder-kanban', '#2563eb')}
@@ -1180,7 +1237,7 @@ function collectItems() {
 
 /* Formulario genérico */
 function openForm({ title, sub = '', fields, data = {}, onSave, onDelete = null, extra = '', size = 'lg', back = null, saveLabel = 'Guardar' }) {
-  formCtx = { fields, onSave, onDelete, back, data };
+  formCtx = { fields, onSave, onDelete, back, data, title };
   openModal(`${modalHead(title, sub)}
     <form id="modalForm" class="modal-body" novalidate><div class="grid sm:grid-cols-2 gap-3">${fields.map(f => fieldHTML(f, data[f.k])).join('')}</div>${extra}</form>
     <div class="modal-foot">${onDelete ? `<button class="btn btn-danger mr-auto" data-act="form-delete">${ic('trash-2')}Eliminar</button>` : ''}<button class="btn" data-act="form-cancel">Cancelar</button><button class="btn btn-primary" data-act="form-save">${ic('check')}${saveLabel}</button></div>`, size);
@@ -1500,13 +1557,14 @@ const COMPRA_FIELDS = [
   { k:'proveedor', label:'Proveedor', req:true, datalist:[] }, { k:'fecha', label:'Fecha', type:'date' },
   { k:'concepto', label:'Concepto', req:true, full:true, ph:'Ej. 10 hojas MDF 15 mm 1.22 × 2.44' },
   { k:'proyectoId', label:'Proyecto', type:'project', full:true },
+  { k:'articuloId', label:'Artículo del catálogo (suma existencias al recibir)', type:'select', options:[], blank:'— No afecta inventario —' }, { k:'cantidad', label:'Cantidad recibida', type:'number', min:0 },
   { k:'monto', label:'Monto total', type:'money', req:true }, { k:'estado', label:'Estado', type:'select', options:COMPRA_ESTADOS, def:'Solicitada' },
   { k:'categoria', label:'Categoría', type:'select', options:MOV_CATS.egreso, def:'Material' }, { k:'metodo', label:'Método de pago', type:'select', options:METODOS, def:'Transferencia' },
   { k:'notas', label:'Notas', type:'textarea' }
 ];
 function openCompraForm(id, preset = {}) {
   const c = id ? getRec('compras', id) : null;
-  const fields = COMPRA_FIELDS.map(f => f.k === 'proveedor' ? { ...f, datalist: [...new Set(list('compras').map(x => x.proveedor).filter(Boolean))] } : f);
+  const fields = COMPRA_FIELDS.map(f => f.k === 'proveedor' ? { ...f, datalist: [...new Set(list('compras').map(x => x.proveedor).filter(Boolean))] } : f.k === 'articuloId' ? { ...f, options: list('catalogo').filter(a => !a.sobrePedido && a.tipo !== 'Servicio').sort((a, b) => String(a.nombre).localeCompare(String(b.nombre))).map(a => ({ v:a.id, l:`${a.nombre}${a.sku ? ' · ' + a.sku : ''}` })) } : f);
   const back = preset.proyectoId ? () => openExpediente(preset.proyectoId) : null;
   const fromExp = ui.openExp;
   openForm({ title: c ? 'Editar compra' : 'Nueva compra', fields, back, data: c || { fecha: today(), estado:'Solicitada', categoria:'Material', metodo:'Transferencia', ...preset },
@@ -1515,6 +1573,10 @@ function openCompraForm(id, preset = {}) {
     onSave: v => {
       const nid = upsert('compras', c ? { id:c.id, ...v } : v, { silent:true });
       const cur = getRec('compras', nid);
+      if (['Recibida', 'Pagada'].includes(v.estado) && v.articuloId && num(v.cantidad) > 0 && !(cur.invMovId && getRec('invMovs', cur.invMovId))) {
+        const im = invMov(v.articuloId, num(v.cantidad), 'Compra recibida', { ref: v.proveedor, compraId: nid });
+        if (im) { upsert('compras', { id:nid, invMovId: im }, { silent:true }); const a = getRec('catalogo', v.articuloId); if (a && num(v.monto) && num(v.cantidad)) upsert('catalogo', { id:a.id, costo: Math.round(num(v.monto) / num(v.cantidad) * 100) / 100 }, { silent:true }); toast('Existencias actualizadas', 'ok'); }
+      }
       if (v.estado === 'Pagada' && !(cur.movimientoId && getRec('movimientos', cur.movimientoId))) {
         const mid = upsert('movimientos', { tipo:'egreso', fecha:v.fecha || today(), monto:v.monto, categoria:v.categoria || 'Material', concepto:`${v.proveedor} · ${v.concepto}`, proyectoId:v.proyectoId, metodo:v.metodo, compraId:nid, adjuntos:[] }, { silent:true });
         upsert('compras', { id:nid, movimientoId:mid }, { silent:true });
@@ -1600,19 +1662,6 @@ function avisoICS(id) {
 }
 
 /* ---- Catálogo, notas y ajustes ---- */
-function openCatForm(id) {
-  const i = id ? getRec('catalogo', id) : null;
-  openForm({ title: i ? 'Editar artículo' : 'Nuevo artículo', data: i || { tipo:'Material', unidad:'pieza' },
-    fields: [
-      { k:'nombre', label:'Nombre', req:true, full:true, ph:'Ej. MDF 15 mm 1.22 × 2.44 m' },
-      { k:'tipo', label:'Tipo', type:'select', options:CAT_TIPOS }, { k:'sku', label:'SKU / clave' },
-      { k:'unidad', label:'Unidad', datalist:['pieza', 'hoja', 'm²', 'm', 'kg', 'litro', 'hora', 'juego', 'rollo'] }, { k:'proveedor', label:'Proveedor' },
-      { k:'costo', label:'Costo unitario', type:'money' }, { k:'precio', label:'Precio de venta', type:'money', hint:'Déjalo en 0 para materiales que no se venden solos' },
-      { k:'notas', label:'Notas (espesor real, tiempo de máquina, proceso…)', type:'textarea' }
-    ],
-    onDelete: i ? () => { if (confirm('¿Eliminar artículo?')) { removeRec('catalogo', i.id); closeModal(); } } : null,
-    onSave: v => { upsert('catalogo', i ? { id:i.id, ...v } : v); closeModal(); toast('Artículo guardado', 'ok'); } });
-}
 function openNotaForm(id) {
   const n = id ? getRec('bitacora', id) : null;
   openForm({ title: n ? 'Editar nota' : 'Nueva nota', data: n || { area: ui.f.area || 'General' },
@@ -3089,6 +3138,613 @@ function brPreview() {
   brOpen(brDoc({ title: 'Membrete de muestra', kicker: 'Muestra de papelería', h1: 'Así se ven tus documentos', folio: ['COT-0000', `Fecha: ${fmtDate(today())}`], body, autoPrint: false, dot: false }));
 }
 
+/* =====================================================================
+   COMERCIAL v1.7 · Catálogo maestro · Inventario · Punto de venta ·
+   Citas y reservas · Pedidos web · Publicación de la web
+   ===================================================================== */
+const WA_NUM = () => { const d = String((db.settings.papeleria || {}).tel || db.settings.whatsapp || '33 3157 3952').replace(/\D/g, ''); return d.length === 10 ? '52' + d : d; };
+const waLink = (tel, msg) => { let d = String(tel || '').replace(/\D/g, ''); if (d.length === 10) d = '52' + d; return `https://wa.me/${d}?text=${encodeURIComponent(msg)}`; };
+const COM_METODOS = ['Efectivo', 'Tarjeta', 'Transferencia'];
+const PEDIDO_ESTADOS = ['Nuevo', 'Confirmado', 'En producción', 'Listo', 'Entregado', 'Cancelado'];
+const CITA_ESTADOS = ['Solicitada', 'Confirmada', 'Realizada', 'Cancelada', 'No asistió'];
+const CITA_COLOR = { Solicitada:'#d97706', Confirmada:'#2563eb', Realizada:'#15803d', Cancelada:'#94a3b8', 'No asistió':'#b91c1c' };
+const PED_COLOR = { Nuevo:'#d97706', Confirmado:'#2563eb', 'En producción':'#ea580c', Listo:'#059669', Entregado:'#15803d', Cancelado:'#94a3b8' };
+const VENDIBLE = i => (num(i.precioPublico || i.precio) > 0 || (i.variantes || []).length) && i.tipo !== 'Material';
+const parseVariantes = txt => String(txt || '').split('\n').map(l => { const m = l.split('|'); return m.length >= 2 ? { n: m[0].trim(), p: num(m[1]) } : null; }).filter(v => v && v.n);
+const variantesTxt = vs => (vs || []).map(v => `${v.n} | ${v.p}`).join('\n');
+const precioBase = i => (i.variantes || []).length ? Math.min(...i.variantes.map(v => num(v.p))) : num(i.precioPublico || i.precio);
+const fotoSrc = u => /^https?:|^data:/.test(u || '') ? u : (webCfg().dominio.replace(/\/$/, '') + '/' + String(u || '').replace(/^\//, ''));
+
+function webCfg() {
+  const w = db.settings.web || {};
+  return {
+    heroTitulo: w.heroTitulo || 'Diseñamos y fabricamos piezas en madera, MDF y acrílico',
+    heroTexto: w.heroTexto || 'Corte y grabado láser, router CNC, carpintería e impresión 3D en Zapopan, Jalisco. Desde una pieza hasta series para tu empresa.',
+    servicios: Array.isArray(w.servicios) && w.servicios.length ? w.servicios : [
+      { t:'Corte y grabado láser', d:'Personalización, regalos corporativos, señalética y packaging en MDF, madera y acrílico.' },
+      { t:'Router CNC', d:'Mobiliario, displays, letreros y piezas de gran formato con precisión de máquina.' },
+      { t:'Carpintería', d:'Ensamble, acabados y terminado a mano en maderas naturales.' },
+      { t:'Impresión 3D', d:'Prototipos, refacciones y piezas especiales que complementan la madera.' }],
+    tiendaAviso: w.tiendaAviso || 'Los pedidos se confirman por WhatsApp. Las piezas sobre pedido se fabrican en el tiempo indicado.',
+    entregaOpciones: w.entregaOpciones || ['Recoger en el taller (Zapopan)', 'Envío a domicilio (se cotiza)'],
+    horario: { dias:[1, 2, 3, 4, 5, 6], desde:'09:00', hasta:'18:00', sabadoHasta:'14:00', intervalo:30, ...(w.horario || {}) },
+    citaTipos: Array.isArray(w.citaTipos) && w.citaTipos.length ? w.citaTipos : [
+      { id:'visita', nombre:'Visita al taller', duracion:45, modalidades:['Presencial en el taller'] },
+      { id:'asesoria', nombre:'Asesoría de diseño', duracion:60, modalidades:['Presencial en el taller', 'Videollamada'] },
+      { id:'entrega', nombre:'Entrega / recolección', duracion:15, modalidades:['Presencial en el taller'] }],
+    anticipacionHoras: num(w.anticipacionHoras ?? 24), diasMax: num(w.diasMax || 30),
+    apiKey: w.apiKey || '', publicFileId: w.publicFileId || '', ultimaPublicacion: w.ultimaPublicacion || 0, dominio: w.dominio || 'https://www.cncmanufacturingmx.com'
+  };
+}
+const saveWeb = patch => updateSettings({ web: { ...(db.settings.web || {}), ...patch } });
+
+/* ---------------------- Inventario (movimientos) ---------------------- */
+/* Existencias = suma de movimientos (entradas +, salidas −). Nunca se guarda un número suelto,
+   así dos dispositivos que registran al mismo tiempo no se pisan. */
+function stockMap() {
+  const m = {};
+  list('invMovs').forEach(x => { if (x.articuloId) m[x.articuloId] = (m[x.articuloId] || 0) + num(x.cant); });
+  return m;
+}
+const stockOf = (id, sm) => (sm || stockMap())[id] || 0;
+function reservadoMap() {
+  const m = {};
+  list('pedidos').filter(p => ['Nuevo', 'Confirmado', 'En producción', 'Listo'].includes(p.estado) && !p.invAplicado)
+    .forEach(p => (p.items || []).forEach(it => { if (it.articuloId) m[it.articuloId] = (m[it.articuloId] || 0) + num(it.cant); }));
+  return m;
+}
+function invMov(articuloId, cant, origen, ref = {}, nota = '') {
+  const a = getRec('catalogo', articuloId); if (!a || !num(cant)) return null;
+  return upsert('invMovs', { articuloId, cant: num(cant), origen, fecha: today(), nota, costo: num(a.costo), device: deviceLabel(), ...ref }, { silent:true });
+}
+
+PAGES.inventario = () => {
+  const sm = stockMap(), rm = reservadoMap();
+  const items = list('catalogo').filter(i => (!ui.f.inv || i.tipo === ui.f.inv) && matchQ('inventario', i.nombre, i.sku || '', i.coleccion || ''))
+    .filter(i => ui.f.invEst !== 'bajo' || (!i.sobrePedido && stockOf(i.id, sm) <= num(i.minimo)))
+    .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+  const all = list('catalogo');
+  const bajos = all.filter(i => !i.sobrePedido && num(i.minimo) > 0 && stockOf(i.id, sm) <= num(i.minimo));
+  const valor = all.reduce((s, i) => s + Math.max(0, stockOf(i.id, sm)) * num(i.costo), 0);
+  const mes = today().slice(0, 7); const movMes = list('invMovs').filter(m => (m.fecha || '').startsWith(mes));
+  return `<div class="space-y-4">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard('Artículos', all.length, `${all.filter(i => i.publicar).length} publicados en la web`, 'package')}
+      ${kpiCard('Valor del inventario', money(valor), 'Existencias × costo', 'warehouse', '#15803d')}
+      ${kpiCard('Bajo mínimo', bajos.length, bajos.length ? 'Revisa y genera compras' : 'Todo en orden', 'triangle-alert', bajos.length ? '#b91c1c' : '#64748b')}
+      ${kpiCard('Movimientos del mes', movMes.length, `${movMes.filter(m => num(m.cant) > 0).length} entradas · ${movMes.filter(m => num(m.cant) < 0).length} salidas`, 'arrow-left-right', '#2563eb')}
+    </div>
+    <div class="flex flex-wrap gap-2 items-center">${searchBox('inventario', 'Buscar artículo, SKU o colección…')}${selectFilter('inv', 'Tipo', CAT_TIPOS)}
+      <select data-f="invEst" class="inp !w-auto"><option value="">Existencias: todas</option><option value="bajo" ${ui.f.invEst === 'bajo' ? 'selected' : ''}>Bajo mínimo</option></select>
+      <button class="btn btn-primary" data-act="new-catalogo">${ic('plus')}Nuevo artículo</button><button class="btn" data-act="inv-conteo">${ic('clipboard-check')}Conteo físico</button></div>
+    <div class="card !p-0 overflow-hidden">${items.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Artículo</th><th class="hidden md:table-cell">Tipo</th><th class="text-right">Existencias</th><th class="text-right hidden sm:table-cell">Apartado</th><th class="text-right hidden sm:table-cell">Mínimo</th><th class="text-right hidden md:table-cell">Valor</th><th class="text-right">Movimiento</th></tr></thead><tbody>
+      ${items.map(i => { const s = stockOf(i.id, sm), r = rm[i.id] || 0, low = !i.sobrePedido && num(i.minimo) > 0 && s <= num(i.minimo); return `<tr>
+        <td><button class="text-left" data-act="inv-kardex" data-id="${i.id}"><div class="font-semibold">${esc(i.nombre)}</div><div class="text-[11px] text-slate-500">${esc(i.sku || 's/SKU')}${i.coleccion ? ' · ' + esc(i.coleccion) : ''}${i.publicar ? ' · ' + badge('En web', '#15803d') : ''}${i.sobrePedido ? ' · ' + badge('Sobre pedido', '#7c3aed') : ''}</div></button></td>
+        <td class="hidden md:table-cell text-sm">${esc(i.tipo || '')}</td>
+        <td class="text-right font-bold ${low ? 'text-red-600' : s < 0 ? 'text-red-600' : ''}">${s} <span class="text-[11px] font-normal text-slate-500">${esc(i.unidad || '')}</span></td>
+        <td class="text-right hidden sm:table-cell text-sm">${r || '—'}</td><td class="text-right hidden sm:table-cell text-sm">${num(i.minimo) || '—'}</td>
+        <td class="text-right hidden md:table-cell text-sm">${money(Math.max(0, s) * num(i.costo))}</td>
+        <td class="text-right whitespace-nowrap"><button class="btn btn-sm" data-act="inv-mov" data-id="${i.id}" data-dir="in" title="Entrada">${ic('plus')}</button> <button class="btn btn-sm" data-act="inv-mov" data-id="${i.id}" data-dir="out" title="Salida">${ic('minus')}</button></td></tr>`; }).join('')}
+      </tbody></table></div>` : emptyState('Sin artículos. Da de alta materiales y productos en el catálogo.', `<button class="btn btn-primary" data-act="new-catalogo">${ic('plus')}Nuevo artículo</button>`)}</div>
+    <div class="text-[12px] text-slate-500">Las existencias se mueven solas: suben al marcar una compra como <b>Recibida</b> (si eliges el artículo en la compra), bajan con cada venta del punto de venta y al entregar un pedido web. "Apartado" son piezas comprometidas en pedidos web aún no entregados.</div>
+  </div>`;
+};
+function openInvMov(id, dir) {
+  const a = getRec('catalogo', id); if (!a) return;
+  const s = stockOf(id);
+  openForm({ title: dir === 'in' ? 'Entrada de inventario' : 'Salida de inventario', sub: `${a.nombre} · existencias actuales ${s} ${a.unidad || ''}`, data: { fecha: today(), cant: 1 },
+    fields: [ { k:'cant', label:'Cantidad', type:'number', req:true, min:0 }, { k:'fecha', label:'Fecha', type:'date' },
+      { k:'origen', label:'Motivo', type:'select', options: dir === 'in' ? ['Compra', 'Producción propia', 'Devolución', 'Ajuste'] : ['Consumo en proyecto', 'Merma / daño', 'Muestra / regalo', 'Ajuste'], def: dir === 'in' ? 'Compra' : 'Consumo en proyecto' },
+      { k:'proyectoId', label:'Proyecto (opcional)', type:'project', full:true }, { k:'nota', label:'Nota', full:true } ],
+    onSave: v => { const c = Math.abs(num(v.cant)) * (dir === 'in' ? 1 : -1); invMov(id, c, v.origen, { fecha: v.fecha || today(), proyectoId: v.proyectoId || '' }, v.nota || ''); closeModal(); render(); toast('Movimiento registrado', 'ok'); } });
+}
+function openKardex(id) {
+  const a = getRec('catalogo', id); if (!a) return;
+  const ms = list('invMovs').filter(m => m.articuloId === id).sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
+  let run = 0; const rows = ms.map(m => { run += num(m.cant); return { ...m, run }; }).reverse();
+  formCtx = null;
+  openModal(`${modalHead('Kardex · ' + a.nombre, `${a.sku || 's/SKU'} · existencias ${run} ${a.unidad || ''}`)}
+  <div class="modal-body">${rows.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Fecha</th><th>Motivo</th><th class="text-right">Cantidad</th><th class="text-right">Saldo</th></tr></thead><tbody>${rows.map(m => `<tr><td class="text-sm whitespace-nowrap">${fmtDateShort(m.fecha)}</td><td class="text-sm">${esc(m.origen || '')}${m.ref ? ' · ' + esc(m.ref) : ''}${m.nota ? `<div class="text-[11px] text-slate-500">${esc(m.nota)}</div>` : ''}</td><td class="text-right font-semibold ${num(m.cant) < 0 ? 'text-red-600' : 'text-green-700'}">${num(m.cant) > 0 ? '+' : ''}${num(m.cant)}</td><td class="text-right">${m.run}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Sin movimientos todavía.')}</div>
+  <div class="modal-foot"><button class="btn" data-act="edit-catalogo" data-id="${id}">${ic('pencil')}Editar artículo</button><button class="btn" data-act="inv-mov" data-id="${id}" data-dir="out">${ic('minus')}Salida</button><button class="btn btn-primary" data-act="inv-mov" data-id="${id}" data-dir="in">${ic('plus')}Entrada</button></div>`, 'lg');
+}
+function openConteo() {
+  const sm = stockMap();
+  const items = list('catalogo').filter(i => !i.sobrePedido && i.tipo !== 'Servicio').sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+  formCtx = null;
+  openModal(`${modalHead('Conteo físico', 'Escribe lo que contaste; solo se ajustan los renglones que cambies')}
+  <div class="modal-body"><div class="space-y-2" id="conteoBox">${items.map(i => `<div class="flex items-center gap-3 border-b border-slate-100 pb-2"><div class="flex-1 min-w-0"><div class="text-sm font-semibold truncate">${esc(i.nombre)}</div><div class="text-[11px] text-slate-500">Sistema: ${stockOf(i.id, sm)} ${esc(i.unidad || '')}</div></div><input class="inp !w-28 text-right" type="number" inputmode="decimal" data-conteo="${i.id}" placeholder="${stockOf(i.id, sm)}"></div>`).join('') || emptyState('No hay artículos inventariables.')}</div></div>
+  <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="inv-conteo-go">${ic('check')}Aplicar ajustes</button></div>`, 'lg');
+}
+
+/* ------------------------------ Punto de venta ------------------------------ */
+ui.cart = ui.cart || [];
+const posFolio = () => { const y = new Date().getFullYear(); const n = list('ventasPos').filter(v => (v.folio || '').startsWith(`T-${y}-`)).map(v => parseInt(v.folio.split('-')[2], 10) || 0); return `T-${y}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(4, '0')}`; };
+const cartTotals = () => { const sub = ui.cart.reduce((s, it) => s + num(it.cant) * num(it.pu), 0); const desc = Math.round(sub * Math.min(100, num(ui.posDesc)) ) / 100; return { sub, desc, total: Math.max(0, sub - desc) }; };
+PAGES.pos = () => {
+  const sm = stockMap();
+  const prods = list('catalogo').filter(VENDIBLE);
+  const cols = [...new Set(prods.map(p => p.coleccion || p.tipo).filter(Boolean))].sort();
+  const vis = prods.filter(p => (!ui.posCol || (p.coleccion || p.tipo) === ui.posCol) && matchQ('pos', p.nombre, p.sku || '', p.coleccion || '')).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+  const t = cartTotals();
+  const hoy = list('ventasPos').filter(v => v.fecha === today() && v.estado !== 'Cancelada');
+  const metodo = ui.posMetodo || 'Efectivo';
+  return `<div class="grid lg:grid-cols-5 gap-4">
+    <div class="lg:col-span-3 space-y-3">
+      <div class="flex flex-wrap gap-2 items-center">${searchBox('pos', 'Buscar producto o SKU…')}<button class="btn" data-act="pos-libre">${ic('plus')}Concepto libre</button></div>
+      <div class="scroll-x"><div class="flex gap-2 min-w-max">${['', ...cols].map(c => `<button class="btn btn-sm ${(ui.posCol || '') === c ? 'btn-dark' : ''}" data-act="pos-col" data-v="${esc(c)}">${esc(c || 'Todo')}</button>`).join('')}</div></div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">${vis.map(p => { const s = stockOf(p.id, sm); const foto = (p.fotos || [])[0]; return `<button class="card !p-2 text-left hover:border-brand-300" data-act="pos-add" data-id="${p.id}">
+        ${foto ? `<img src="${esc(fotoSrc(foto.url))}" alt="" class="w-full aspect-square object-cover rounded-lg mb-2 bg-slate-100" loading="lazy">` : `<div class="w-full aspect-square rounded-lg mb-2 bg-slate-100 grid place-items-center text-slate-300">${ic('package', 'w-8 h-8')}</div>`}
+        <div class="text-[13px] font-semibold leading-tight line-clamp-2">${esc(p.nombre)}</div><div class="flex justify-between items-center mt-1"><b class="text-brand-700">${(p.variantes || []).length ? 'desde ' : ''}${money2(precioBase(p))}</b><span class="text-[11px] ${!p.sobrePedido && s <= 0 ? 'text-red-600' : 'text-slate-500'}">${p.sobrePedido ? 'pedido' : s + ' disp.'}</span></div></button>`; }).join('') || `<div class="col-span-full">${emptyState('No hay productos con precio. En Catálogo da de alta productos con precio de venta.')}</div>`}</div>
+    </div>
+    <div class="lg:col-span-2 space-y-3">
+      <div class="card lg:sticky lg:top-2">
+        <div class="flex items-center justify-between mb-2"><div class="font-bold flex items-center gap-2">${ic('shopping-cart')}Venta ${esc(posFolio())}</div>${ui.cart.length ? `<button class="btn btn-ghost btn-sm" data-act="pos-clear">Vaciar</button>` : ''}</div>
+        ${ui.cart.length ? `<div class="space-y-2 max-h-[38vh] overflow-y-auto">${ui.cart.map((it, i) => `<div class="flex items-center gap-2 border-b border-slate-100 pb-2"><div class="flex-1 min-w-0"><div class="text-sm font-semibold truncate">${esc(it.nombre)}</div><div class="text-[11px] text-slate-500">${money2(it.pu)} c/u</div></div>
+          <button class="btn btn-sm !px-2" data-act="pos-qty" data-i="${i}" data-d="-1">${ic('minus')}</button><b class="w-7 text-center">${num(it.cant)}</b><button class="btn btn-sm !px-2" data-act="pos-qty" data-i="${i}" data-d="1">${ic('plus')}</button><b class="w-20 text-right text-sm">${money2(num(it.cant) * num(it.pu))}</b></div>`).join('')}</div>` : `<div class="text-sm text-slate-400 py-6 text-center">Toca un producto para agregarlo.</div>`}
+        <div class="grid grid-cols-2 gap-2 mt-3">
+          <label class="block"><span class="lbl">Descuento %</span><input class="inp" id="posDesc" data-pos="desc" type="number" inputmode="decimal" value="${esc(ui.posDesc || '')}" placeholder="0"></label>
+          <label class="block"><span class="lbl">Cliente (opcional)</span><select class="inp" id="posCli" data-pos="cli"><option value="">Público general</option>${list('clientes').sort((a, b) => String(a.nombre).localeCompare(String(b.nombre))).map(c => `<option value="${c.id}" ${ui.posCli === c.id ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></label>
+        </div>
+        <div class="flex gap-2 mt-3">${COM_METODOS.map(m => `<button class="btn btn-sm flex-1 ${metodo === m ? 'btn-dark' : ''}" data-act="pos-metodo" data-v="${m}">${m}</button>`).join('')}</div>
+        ${metodo === 'Efectivo' ? `<label class="block mt-2"><span class="lbl">Recibido</span><input class="inp" id="posRec" data-pos="rec" type="number" inputmode="decimal" value="${esc(ui.posRec || '')}" placeholder="${t.total.toFixed(2)}"></label>` : `<label class="block mt-2"><span class="lbl">Referencia (últimos 4, folio de terminal o transferencia)</span><input class="inp" id="posRef" data-pos="ref" value="${esc(ui.posRef || '')}"></label>`}
+        <div class="mt-3 space-y-1 text-sm" id="posTotals">${posTotalsHTML()}</div>
+        <button class="btn btn-primary w-full mt-3 !py-3 text-base" data-act="pos-cobrar" ${ui.cart.length ? '' : 'disabled'}>${ic('banknote')}Cobrar ${money2(t.total)}</button>
+        <div class="text-[11px] text-slate-500 mt-2">Precios con IVA incluido. Cada venta descuenta existencias y se registra como ingreso "Venta mostrador" en Finanzas.</div>
+      </div>
+      <div class="card"><div class="flex items-center justify-between mb-2"><div class="font-bold">Hoy · ${hoy.length} venta(s) · ${money(hoy.reduce((s, v) => s + num(v.total), 0))}</div><button class="btn btn-sm" data-act="pos-corte">${ic('calculator')}Corte de caja</button></div>
+        ${hoy.length ? `<div class="space-y-1">${hoy.slice().reverse().slice(0, 8).map(v => `<div class="flex items-center justify-between text-sm gap-2"><span>${esc(v.folio)} · ${esc(v.hora || '')} · ${esc(v.metodo)}</span><span class="flex items-center gap-1"><b>${money2(v.total)}</b><button class="btn btn-ghost btn-sm !px-2" data-act="pos-ticket" data-id="${v.id}" title="Ticket">${ic('printer')}</button><button class="btn btn-ghost btn-sm !px-2" data-act="pos-cancel" data-id="${v.id}" title="Cancelar venta">${ic('x')}</button></span></div>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin ventas hoy.</div>'}</div>
+    </div></div>`;
+};
+function posTotalsHTML() {
+  const t = cartTotals(); const met = ui.posMetodo || 'Efectivo';
+  const rec = num(ui.posRec); const cambio = met === 'Efectivo' && rec ? rec - t.total : 0;
+  return `<div class="flex justify-between"><span>Subtotal</span><span>${money2(t.sub)}</span></div>${t.desc ? `<div class="flex justify-between text-green-700"><span>Descuento</span><span>−${money2(t.desc)}</span></div>` : ''}<div class="flex justify-between text-lg font-extrabold"><span>Total</span><span>${money2(t.total)}</span></div>${met === 'Efectivo' && rec ? `<div class="flex justify-between ${cambio < 0 ? 'text-red-600' : ''}"><span>${cambio < 0 ? 'Falta' : 'Cambio'}</span><b>${money2(Math.abs(cambio))}</b></div>` : ''}`;
+}
+function posAdd(id, vi) {
+  const p = getRec('catalogo', id); if (!p) return;
+  const vs = p.variantes || [];
+  if (vs.length && vi == null) {
+    formCtx = null;
+    openModal(`${modalHead(p.nombre, 'Elige la presentación')}<div class="modal-body grid sm:grid-cols-2 gap-2">${vs.map((v, n) => `<button class="card !p-3 text-left hover:border-brand-300" data-act="pos-add-var" data-id="${id}" data-n="${n}"><div class="font-semibold text-sm">${esc(v.n)}</div><b class="text-brand-700">${money2(v.p)}</b></button>`).join('')}</div>`, 'md');
+    return;
+  }
+  const nombre = vs.length ? `${p.nombre} (${vs[vi].n})` : p.nombre;
+  const pu = vs.length ? num(vs[vi].p) : num(p.precioPublico || p.precio);
+  const ex = ui.cart.find(x => x.articuloId === id && x.nombre === nombre);
+  if (ex) ex.cant = num(ex.cant) + 1; else ui.cart.push({ articuloId:id, nombre, sku:p.sku || '', pu, cant:1 });
+  if (vs.length) closeModal();
+  render();
+}
+function posCobrar() {
+  if (!ui.cart.length) return;
+  const t = cartTotals(); const met = ui.posMetodo || 'Efectivo';
+  const rec = num(ui.posRec);
+  if (met === 'Efectivo' && rec && rec < t.total) { toast('El efectivo recibido no alcanza', 'error'); return; }
+  const folio = posFolio(); const now = new Date();
+  const items = ui.cart.map(x => ({ ...x }));
+  const vid = upsert('ventasPos', { folio, fecha: today(), hora: `${pad(now.getHours())}:${pad(now.getMinutes())}`, items, subtotal: t.sub, descuento: t.desc, total: t.total, metodo: met, recibido: met === 'Efectivo' ? (rec || t.total) : t.total, cambio: met === 'Efectivo' && rec ? rec - t.total : 0, referencia: ui.posRef || '', clienteId: ui.posCli || '', estado: 'Pagada', device: deviceLabel() }, { silent:true });
+  items.forEach(it => { if (it.articuloId) { const a = getRec('catalogo', it.articuloId); if (a && !a.sobrePedido && a.tipo !== 'Servicio') invMov(it.articuloId, -num(it.cant), 'Venta mostrador', { ref: folio, ventaId: vid }); } });
+  const mid = upsert('movimientos', { tipo:'ingreso', fecha: today(), monto: t.total, categoria:'Venta mostrador', concepto:`Venta ${folio} · ${items.length} partida(s)`, metodo: met, ventaId: vid, adjuntos:[] }, { silent:true });
+  upsert('ventasPos', { id: vid, movimientoId: mid }, { silent:true });
+  ui.cart = []; ui.posDesc = ''; ui.posRec = ''; ui.posRef = ''; ui.posCli = '';
+  render(); toast(`Venta ${folio} cobrada`, 'ok');
+  posTicket(vid, true);
+}
+function posCancel(id) {
+  const v = getRec('ventasPos', id); if (!v || v.estado === 'Cancelada') return;
+  if (!confirm(`¿Cancelar la venta ${v.folio}? Se regresan las existencias y se quita el ingreso de Finanzas.`)) return;
+  (v.items || []).forEach(it => { const a = getRec('catalogo', it.articuloId); if (a && !a.sobrePedido && a.tipo !== 'Servicio') invMov(it.articuloId, num(it.cant), 'Cancelación de venta', { ref: v.folio, ventaId: v.id }); });
+  if (v.movimientoId) removeRec('movimientos', v.movimientoId);
+  upsert('ventasPos', { id: v.id, estado:'Cancelada', canceladaEn: Date.now() });
+  toast(`Venta ${v.folio} cancelada`, 'ok');
+}
+function posTicket(id, auto) {
+  const v = getRec('ventasPos', id); if (!v) return; const D = brDatos();
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${esc(v.folio)}</title>${BR_FONTS}<style>
+  @page{size:80mm auto;margin:3mm}*{box-sizing:border-box}body{margin:0;background:#eee;font:400 9.5pt/1.4 'DM Sans',Arial,sans-serif;color:${BR.nogal}}
+  .t{width:74mm;margin:10px auto;background:#fff;padding:4mm}.c{text-align:center}.r{text-align:right}.h{font:700 13pt/1.2 'Barlow Semi Condensed','Arial Narrow',Arial,sans-serif}
+  table{width:100%;border-collapse:collapse}td{padding:1mm 0;vertical-align:top}.ln{border-top:1px dashed ${BR.nogal500};margin:2mm 0}.tot{font:700 13pt 'Barlow Semi Condensed','Arial Narrow',Arial,sans-serif}
+  .bt{display:flex;gap:6px;justify-content:center;margin:10px}.bt button{font:700 10pt 'DM Sans',sans-serif;border:0;border-radius:10px;padding:8px 14px;background:${BR.nogal};color:${BR.hueso}}
+  @media print{body{background:#fff}.t{margin:0;width:auto;padding:0}.bt{display:none}}</style></head><body>
+  <div class="bt"><button onclick="print()">Imprimir</button><button onclick="close()" style="background:#fff;color:${BR.nogal};box-shadow:inset 0 0 0 1px ${BR.arena}">Cerrar</button></div>
+  <div class="t"><div class="c">${brLogoH(170)}</div><div class="c" style="font-size:8pt;color:${BR.nogal500};margin-top:2mm">${D.razon ? esc(D.razon) + '<br>' : ''}${D.rfc ? 'RFC ' + esc(D.rfc) + '<br>' : ''}${esc(D.dir)}<br>${esc(D.tel)} · ${esc(D.web)}</div>
+  <div class="ln"></div><div class="h">Ticket ${esc(v.folio)}</div><div>${fmtDate(v.fecha)} · ${esc(v.hora || '')}${v.clienteId ? '<br>Cliente: ' + esc(clientShort(v)) : ''}</div>${v.estado === 'Cancelada' ? '<div class="h" style="color:#b91c1c">CANCELADA</div>' : ''}
+  <div class="ln"></div><table>${(v.items || []).map(it => `<tr><td colspan="2">${esc(it.nombre)}</td></tr><tr><td>${num(it.cant)} × ${money2(it.pu)}</td><td class="r">${money2(num(it.cant) * num(it.pu))}</td></tr>`).join('')}</table>
+  <div class="ln"></div><table><tr><td>Subtotal</td><td class="r">${money2(v.subtotal)}</td></tr>${num(v.descuento) ? `<tr><td>Descuento</td><td class="r">−${money2(v.descuento)}</td></tr>` : ''}<tr><td class="tot">Total</td><td class="r tot">${money2(v.total)}</td></tr>
+  <tr><td>${esc(v.metodo)}${v.referencia ? ' · ' + esc(v.referencia) : ''}</td><td class="r">${money2(v.recibido)}</td></tr>${num(v.cambio) ? `<tr><td>Cambio</td><td class="r">${money2(v.cambio)}</td></tr>` : ''}</table>
+  <div class="ln"></div><div class="c" style="font-size:8.5pt">Precios con IVA incluido.<br>${esc(D.gracias)}<br>${esc(D.ig)}</div></div>
+  ${auto ? `<script>(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(function(){setTimeout(function(){print()},250)});<\/script>` : ''}</body></html>`;
+  brOpen(html);
+}
+function openCorte(fecha) {
+  fecha = fecha || today();
+  const vs = list('ventasPos').filter(v => v.fecha === fecha);
+  const ok = vs.filter(v => v.estado !== 'Cancelada');
+  const by = COM_METODOS.map(m => [m, ok.filter(v => v.metodo === m).reduce((s, v) => s + num(v.total), 0), ok.filter(v => v.metodo === m).length]);
+  const tot = ok.reduce((s, v) => s + num(v.total), 0);
+  const ef = by[0][1]; const fondo = num(ui.corteFondo);
+  formCtx = null;
+  openModal(`${modalHead('Corte de caja', fmtDate(fecha))}
+  <div class="modal-body space-y-3">
+    <label class="block"><span class="lbl">Día</span><input type="date" class="inp" id="corteFecha" value="${fecha}" data-corte="fecha"></label>
+    <div class="grid grid-cols-3 gap-2">${by.map(([m, s, n]) => `<div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">${m} · ${n}</div><div class="font-bold">${money2(s)}</div></div>`).join('')}</div>
+    <div class="flex justify-between font-bold text-lg"><span>Total vendido (${ok.length} ventas${vs.length - ok.length ? `, ${vs.length - ok.length} canceladas` : ''})</span><span>${money2(tot)}</span></div>
+    <div class="grid grid-cols-2 gap-3"><label class="block"><span class="lbl">Fondo inicial en caja</span><input class="inp" type="number" inputmode="decimal" id="corteFondo" value="${esc(ui.corteFondo || '')}" data-corte="fondo"></label>
+      <label class="block"><span class="lbl">Efectivo contado</span><input class="inp" type="number" inputmode="decimal" id="corteContado" value="${esc(ui.corteContado || '')}" data-corte="contado"></label></div>
+    <div class="rounded-xl border border-slate-200 p-3 text-sm" id="corteRes">${corteRes(ef, fondo)}</div>
+  </div>
+  <div class="modal-foot"><button class="btn" data-act="modal-close">Cerrar</button><button class="btn btn-primary" data-act="corte-print" data-v="${fecha}">${ic('printer')}Imprimir corte</button></div>`, 'md');
+}
+function corteRes(ef, fondo) {
+  const esperado = ef + fondo; const cont = num(ui.corteContado);
+  return `Efectivo esperado en caja: <b>${money2(esperado)}</b>${ui.corteContado !== undefined && ui.corteContado !== '' ? ` · Diferencia: <b class="${cont - esperado < 0 ? 'text-red-600' : 'text-green-700'}">${money2(cont - esperado)}</b>` : ''}`;
+}
+function cortePrint(fecha) {
+  const ok = list('ventasPos').filter(v => v.fecha === fecha && v.estado !== 'Cancelada');
+  const body = `<table class="t"><thead><tr><th>Folio</th><th>Hora</th><th>Método</th><th class="r">Total</th></tr></thead><tbody>${ok.map(v => `<tr><td>${esc(v.folio)}</td><td>${esc(v.hora || '')}</td><td>${esc(v.metodo)}</td><td class="r num">${money2(v.total)}</td></tr>`).join('')}
+  ${COM_METODOS.map(m => `<tr class="sum"><td colspan="3" class="r">${m}</td><td class="r num">${money2(ok.filter(v => v.metodo === m).reduce((s, v) => s + num(v.total), 0))}</td></tr>`).join('')}
+  <tr class="total"><td colspan="3" class="r"><b>Total del día</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${money2(ok.reduce((s, v) => s + num(v.total), 0))}</span></td></tr></tbody></table>
+  <div class="panel grid2"><div><div class="lbl">Fondo inicial</div><div class="val">${money2(ui.corteFondo)}</div></div><div><div class="lbl">Efectivo contado</div><div class="val">${ui.corteContado ? money2(ui.corteContado) : '—'}</div></div></div>
+  <div class="firmas"><div>Entrega caja</div><div>Recibe</div></div>`;
+  brOpen(brDoc({ title:`Corte ${fecha}`, kicker:'Corte de caja', h1:`Ventas de mostrador · ${fmtDate(fecha)}`, folio:[`CORTE-${fecha}`], body, dot:false }));
+}
+
+/* ------------------------------ Citas y reservas ------------------------------ */
+const toMin = h => { const [a, b] = String(h || '0:0').split(':').map(Number); return a * 60 + (b || 0); };
+const toHM = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+function citaBusy(fecha, exceptId) {
+  return list('citas').filter(c => c.fecha === fecha && c.id !== exceptId && !['Cancelada', 'No asistió'].includes(c.estado)).map(c => [toMin(c.hora), toMin(c.hora) + num(c.duracion || 30)]);
+}
+function citaSlots(fecha, duracion, exceptId) {
+  const H = webCfg().horario; const d = parseYMD(fecha); const dow = d.getDay();
+  if (!H.dias.includes(dow)) return [];
+  const ini = toMin(H.desde), fin = toMin(dow === 6 ? (H.sabadoHasta || H.hasta) : H.hasta), step = num(H.intervalo) || 30;
+  const busy = citaBusy(fecha, exceptId); const out = [];
+  for (let m = ini; m + duracion <= fin; m += step) if (!busy.some(([a, b]) => m < b && m + duracion > a)) out.push(toHM(m));
+  return out;
+}
+PAGES.citas = () => {
+  const t = today(); const W = webCfg();
+  const fl = ui.f.cita || '';
+  const cs = list('citas').filter(c => (!fl || c.estado === fl) && matchQ('citas', c.nombre, c.tipo, c.telefono || '')).sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora));
+  const prox = cs.filter(c => c.fecha >= t && !['Cancelada', 'Realizada', 'No asistió'].includes(c.estado));
+  const pas = cs.filter(c => !prox.includes(c)).reverse().slice(0, 30);
+  const sol = list('citas').filter(c => c.estado === 'Solicitada').length;
+  const row = c => `<div class="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2"><div class="text-center w-14 shrink-0"><div class="text-[11px] text-slate-500">${fmtDateShort(c.fecha)}</div><div class="font-bold">${esc(c.hora)}</div></div>
+    <button class="flex-1 min-w-0 text-left" data-act="cita-edit" data-id="${c.id}"><div class="font-semibold truncate">${esc(c.nombre || clientShort(c))} · ${esc(c.tipo)}</div><div class="text-[11px] text-slate-500">${esc(c.modalidad || '')} · ${num(c.duracion)} min${c.telefono ? ' · ' + esc(c.telefono) : ''}</div></button>
+    ${badge(c.estado, CITA_COLOR[c.estado])}${c.telefono ? `<a class="btn btn-sm !px-2" href="${waLink(c.telefono, citaMsg(c))}" target="_blank" rel="noopener" title="WhatsApp">${ic('message-circle')}</a>` : ''}</div>`;
+  return `<div class="space-y-4">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard('Por confirmar', sol, 'Solicitudes de la web o WhatsApp', 'bell-ring', sol ? '#d97706' : '#64748b')}
+      ${kpiCard('Próximas', prox.length, 'Confirmadas y solicitadas', 'calendar-clock', '#2563eb')}
+      ${kpiCard('Hoy', list('citas').filter(c => c.fecha === t && c.estado !== 'Cancelada').length, fmtDate(t), 'calendar-check', '#15803d')}
+      ${kpiCard('Horario', `${W.horario.desde}–${W.horario.hasta}`, `Sábado hasta ${W.horario.sabadoHasta}`, 'clock')}
+    </div>
+    <div class="flex flex-wrap gap-2 items-center">${searchBox('citas', 'Buscar nombre, tipo o teléfono…')}${selectFilter('cita', 'Estado', CITA_ESTADOS)}
+      <button class="btn btn-primary" data-act="cita-new">${ic('plus')}Nueva cita</button><button class="btn" data-act="web-paste">${ic('clipboard-paste')}Pegar solicitud de WhatsApp</button><button class="btn" data-act="cita-config">${ic('settings')}Horario y tipos</button></div>
+    <div class="grid lg:grid-cols-2 gap-4"><div class="card"><div class="font-bold mb-2">Próximas</div>${prox.length ? `<div class="space-y-2">${prox.map(row).join('')}</div>` : '<div class="text-sm text-slate-400">Sin citas próximas.</div>'}</div>
+      <div class="card"><div class="font-bold mb-2">Anteriores</div>${pas.length ? `<div class="space-y-2">${pas.map(row).join('')}</div>` : '<div class="text-sm text-slate-400">Sin historial.</div>'}</div></div>
+    <div class="text-[12px] text-slate-500">Las citas aparecen en la Agenda. La web muestra solo los horarios libres (sin nombres) después de pulsar <b>Publicar</b> en Tienda y web.</div>
+  </div>`;
+};
+function citaMsg(c) {
+  const D = brDatos();
+  return `Hola ${c.nombre || ''}, te escribimos de ${D.empresa}. ${c.estado === 'Confirmada' ? 'Tu cita quedó confirmada' : 'Recibimos tu solicitud de cita'}: ${c.tipo}, ${fmtDate(c.fecha)} a las ${c.hora} (${c.modalidad || 'en el taller'}).${(c.modalidad || '').includes('Video') ? ' Te enviaremos la liga de la videollamada.' : ` Dirección: ${D.dir}.`} Si necesitas cambiarla, responde a este mensaje.`;
+}
+function openCitaForm(id, preset = {}) {
+  const c = id ? getRec('citas', id) : null; const W = webCfg();
+  const data = c || { fecha: today(), estado:'Confirmada', tipo: W.citaTipos[0].nombre, duracion: W.citaTipos[0].duracion, modalidad: W.citaTipos[0].modalidades[0], ...preset };
+  const tipos = W.citaTipos.map(t => t.nombre); const mods = [...new Set(W.citaTipos.flatMap(t => t.modalidades))];
+  const slots = citaSlots(data.fecha, num(data.duracion) || 30, c && c.id);
+  openForm({ title: c ? 'Editar cita' : 'Nueva cita', data,
+    fields: [ { k:'tipo', label:'Tipo de cita', type:'select', options: tipos.includes(data.tipo) ? tipos : [data.tipo, ...tipos] }, { k:'estado', label:'Estado', type:'select', options:CITA_ESTADOS },
+      { k:'fecha', label:'Fecha', type:'date', req:true }, { k:'hora', label:'Hora', type:'time', req:true, datalist: slots, hint: slots.length ? `Libres ese día: ${slots.slice(0, 12).join(', ')}${slots.length > 12 ? '…' : ''}` : 'Fuera de horario o sin espacios ese día' },
+      { k:'duracion', label:'Duración (min)', type:'number', min:5 }, { k:'modalidad', label:'Modalidad', type:'select', options: mods.includes(data.modalidad) || !data.modalidad ? mods : [data.modalidad, ...mods] },
+      { k:'nombre', label:'Nombre', req:true }, { k:'telefono', label:'WhatsApp / teléfono', type:'tel' },
+      { k:'clienteId', label:'Cliente registrado', type:'client', full:true }, { k:'proyectoId', label:'Proyecto (opcional)', type:'project', full:true },
+      { k:'notas', label:'Notas', type:'textarea' } ],
+    extra: c && c.telefono ? `<div class="mt-3"><a class="btn btn-sm" href="${waLink(c.telefono, citaMsg(c))}" target="_blank" rel="noopener">${ic('message-circle')}Enviar confirmación por WhatsApp</a></div>` : '',
+    onDelete: c ? () => { if (confirm('¿Eliminar la cita?')) { removeRec('citas', c.id); closeModal(); } } : null,
+    onSave: v => {
+      const ov = citaBusy(v.fecha, c && c.id).some(([a, b]) => toMin(v.hora) < b && toMin(v.hora) + num(v.duracion || 30) > a);
+      if (ov && !['Cancelada', 'No asistió'].includes(v.estado) && !confirm('Ese horario se empalma con otra cita. ¿Guardar de todos modos?')) return;
+      if (!v.clienteId && v._nuevoCliente) v.clienteId = upsert('clientes', { nombre: v._nuevoCliente, telefono: v.telefono || '', etapa:'Prospecto', origen:'Cita' }, { silent:true });
+      delete v._nuevoCliente;
+      if (!v.nombre && v.clienteId) v.nombre = clientShort(v);
+      upsert('citas', c ? { id:c.id, ...v } : { origen:'Manual', ...v }); closeModal(); toast('Cita guardada', 'ok');
+    } });
+}
+function openCitaConfig() {
+  const W = webCfg();
+  const dias = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  formCtx = null;
+  openModal(`${modalHead('Horario y tipos de cita', 'Se usan aquí y en la página web')}
+  <div class="modal-body space-y-4" id="citaCfg">
+    <div><div class="lbl">Días de atención</div><div class="flex flex-wrap gap-2">${dias.map((d, i) => `<label class="btn btn-sm"><input type="checkbox" data-cc-dia="${i}" ${W.horario.dias.includes(i) ? 'checked' : ''} class="accent-orange-500">${d}</label>`).join('')}</div></div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${[['desde', 'Abre'], ['hasta', 'Cierra (L–V)'], ['sabadoHasta', 'Cierra sábado']].map(([k, l]) => `<label class="block"><span class="lbl">${l}</span><input type="time" class="inp" data-cc-h="${k}" value="${esc(W.horario[k])}"></label>`).join('')}
+      <label class="block"><span class="lbl">Intervalo (min)</span><input type="number" class="inp" data-cc-h="intervalo" value="${esc(W.horario.intervalo)}"></label></div>
+    <div class="grid grid-cols-2 gap-3"><label class="block"><span class="lbl">Anticipación mínima (horas)</span><input type="number" class="inp" id="ccAnt" value="${W.anticipacionHoras}"></label><label class="block"><span class="lbl">Reservar hasta (días)</span><input type="number" class="inp" id="ccMax" value="${W.diasMax}"></label></div>
+    <div><div class="lbl">Tipos de cita (nombre · minutos · modalidades separadas por coma)</div><div class="space-y-2" id="ccTipos">${W.citaTipos.map(t => ccTipoRow(t)).join('')}</div><button class="btn btn-sm mt-2" data-act="cc-add">${ic('plus')}Agregar tipo</button></div>
+  </div>
+  <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="cc-save">${ic('check')}Guardar</button></div>`, 'lg');
+}
+const ccTipoRow = (t = {}) => `<div class="grid grid-cols-12 gap-2 cc-row"><input class="inp col-span-5" data-cc="nombre" value="${esc(t.nombre || '')}" placeholder="Nombre"><input class="inp col-span-2" type="number" data-cc="duracion" value="${esc(t.duracion || 30)}"><input class="inp col-span-5" data-cc="mods" value="${esc((t.modalidades || ['Presencial en el taller']).join(', '))}"></div>`;
+
+/* ------------------------------ Pedidos web ------------------------------ */
+const pedFolio = () => { const y = new Date().getFullYear(); const n = list('pedidos').filter(v => (v.folio || '').startsWith(`W-${y}-`)).map(v => parseInt(v.folio.split('-')[2], 10) || 0); return `W-${y}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(4, '0')}`; };
+const pedTotal = p => (p.items || []).reduce((s, it) => s + num(it.cant) * num(it.pu), 0);
+const pedPagado = p => list('movimientos').filter(m => m.pedidoId === p.id && m.tipo === 'ingreso').reduce((s, m) => s + num(m.monto), 0);
+PAGES.tienda = () => {
+  const tab = ui.tiendaTab || 'pedidos';
+  return `<div class="space-y-4">
+    <div class="flex gap-2 flex-wrap">${[['pedidos', 'Pedidos web y WhatsApp', 'inbox'], ['publicar', 'Publicar en la web', 'globe'], ['pagina', 'Textos de la página', 'layout-template']].map(([k, l, i]) => `<button class="btn ${tab === k ? 'btn-dark' : ''}" data-act="tienda-tab" data-v="${k}">${ic(i)}${l}</button>`).join('')}</div>
+    ${tab === 'pedidos' ? tiendaPedidos() : tab === 'publicar' ? tiendaPublicar() : tiendaPagina()}</div>`;
+};
+function tiendaPedidos() {
+  const fl = ui.f.ped || '';
+  const ps = list('pedidos').filter(p => (!fl || p.estado === fl) && matchQ('pedidos', p.folio, p.nombre || '', p.telefono || '')).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const act = list('pedidos').filter(p => !['Entregado', 'Cancelado'].includes(p.estado));
+  return `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard('Nuevos', list('pedidos').filter(p => p.estado === 'Nuevo').length, 'Por confirmar', 'bell-ring', '#d97706')}
+      ${kpiCard('Activos', act.length, money(act.reduce((s, p) => s + pedTotal(p), 0)), 'package-open', '#2563eb')}
+      ${kpiCard('Por cobrar', money(act.reduce((s, p) => s + Math.max(0, pedTotal(p) - pedPagado(p)), 0)), 'Saldo de pedidos activos', 'wallet', '#b45309')}
+      ${kpiCard('Entregados (mes)', list('pedidos').filter(p => p.estado === 'Entregado' && (p.entregadoEn || '').startsWith(today().slice(0, 7))).length, '', 'circle-check', '#15803d')}
+    </div>
+    <div class="flex flex-wrap gap-2 items-center">${searchBox('pedidos', 'Buscar folio, nombre o teléfono…')}${selectFilter('ped', 'Estado', PEDIDO_ESTADOS)}<button class="btn btn-primary" data-act="web-paste">${ic('clipboard-paste')}Pegar pedido de WhatsApp</button><button class="btn" data-act="ped-new">${ic('plus')}Pedido manual</button></div>
+    <div class="card !p-0 overflow-hidden">${ps.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Pedido</th><th class="hidden md:table-cell">Fecha</th><th class="text-right">Total</th><th class="text-right hidden sm:table-cell">Pagado</th><th>Estado</th></tr></thead><tbody>${ps.map(p => `<tr class="row-link" data-act="ped-open" data-id="${p.id}"><td><div class="font-semibold">${esc(p.folio)} · ${esc(p.nombre || clientShort(p))}</div><div class="text-[11px] text-slate-500">${esc(p.canal || '')} · ${(p.items || []).length} partida(s)${p.entrega ? ' · ' + esc(p.entrega) : ''}</div></td><td class="hidden md:table-cell text-sm">${fmtDateShort(p.fecha)}</td><td class="text-right font-semibold">${money2(pedTotal(p))}</td><td class="text-right hidden sm:table-cell text-sm">${money2(pedPagado(p))}</td><td>${badge(p.estado, PED_COLOR[p.estado])}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Aún no hay pedidos. Cuando un cliente compre en la web, te llega un WhatsApp: cópialo y pulsa "Pegar pedido de WhatsApp".')}</div>`;
+}
+function openPedido(id) {
+  const p = getRec('pedidos', id); if (!p) return;
+  const tot = pedTotal(p), pag = pedPagado(p); const sm = stockMap();
+  formCtx = null; ui.openPed = id;
+  openModal(`${modalHead(`Pedido ${p.folio}`, `${p.canal || ''} · ${fmtDate(p.fecha)}`)}
+  <div class="modal-body space-y-3">
+    <div class="grid sm:grid-cols-2 gap-3 text-sm"><div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Cliente</div><div class="font-semibold">${esc(p.nombre || clientShort(p))}</div><div>${esc(p.telefono || '')}${p.email ? ' · ' + esc(p.email) : ''}</div></div>
+      <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Entrega</div><div class="font-semibold">${esc(p.entrega || '—')}</div><div>${esc(p.direccion || '')}</div></div></div>
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>Producto</th><th class="text-right">Cant.</th><th class="text-right">P. u.</th><th class="text-right">Importe</th></tr></thead><tbody>${(p.items || []).map(it => { const a = getRec('catalogo', it.articuloId); return `<tr><td><div class="font-semibold text-sm">${esc(it.nombre)}</div><div class="text-[11px] text-slate-500">${esc(it.sku || '')}${a ? (a.sobrePedido ? ' · sobre pedido' : ` · existencias ${stockOf(a.id, sm)}`) : ' · <span class="text-amber-700">no ligado al catálogo</span>'}</div></td><td class="text-right">${num(it.cant)}</td><td class="text-right">${money2(it.pu)}</td><td class="text-right">${money2(num(it.cant) * num(it.pu))}</td></tr>`; }).join('')}
+      <tr><td colspan="3" class="text-right font-bold">Total</td><td class="text-right font-bold">${money2(tot)}</td></tr><tr><td colspan="3" class="text-right">Pagado</td><td class="text-right">${money2(pag)}</td></tr><tr><td colspan="3" class="text-right">Saldo</td><td class="text-right font-bold ${tot - pag > 0 ? 'text-amber-700' : 'text-green-700'}">${money2(Math.max(0, tot - pag))}</td></tr></tbody></table></div>
+    ${p.notas ? `<div class="rounded-xl bg-amber-50 border border-amber-100 p-3 text-sm whitespace-pre-line">${esc(p.notas)}</div>` : ''}
+    <div class="flex flex-wrap gap-2 items-center"><span class="lbl !mb-0">Estado</span><select class="inp !w-auto" data-ped-estado="${p.id}">${PEDIDO_ESTADOS.map(e => `<option ${e === p.estado ? 'selected' : ''}>${e}</option>`).join('')}</select>${p.invAplicado ? badge('Existencias descontadas', '#15803d') : ''}</div>
+    <div class="flex flex-wrap gap-2">
+      ${tot - pag > 0 ? `<button class="btn btn-sm" data-act="ped-pago" data-id="${p.id}">${ic('banknote')}Registrar pago</button>` : ''}
+      ${p.telefono ? `<a class="btn btn-sm" target="_blank" rel="noopener" href="${waLink(p.telefono, pedMsg(p))}">${ic('message-circle')}WhatsApp al cliente</a>` : ''}
+      ${p.proyectoId && getRec('proyectos', p.proyectoId) ? `<button class="btn btn-sm" data-act="open-proyecto" data-id="${p.proyectoId}">${ic('folder-open')}Ver proyecto</button>` : `<button class="btn btn-sm" data-act="ped-proyecto" data-id="${p.id}">${ic('folder-plus')}Convertir en proyecto</button>`}
+      <button class="btn btn-sm" data-act="ped-edit" data-id="${p.id}">${ic('pencil')}Editar</button>
+    </div>
+    <div class="text-[11px] text-slate-500">Al marcar <b>Entregado</b> se descuentan las existencias de los productos de stock. "Convertir en proyecto" lo lleva a producción con su folio, importe y fecha.</div>
+  </div><div class="modal-foot"><button class="btn btn-danger mr-auto" data-act="ped-del" data-id="${p.id}">${ic('trash-2')}Eliminar</button><button class="btn" data-act="modal-close">Cerrar</button></div>`, 'lg');
+}
+function pedMsg(p) {
+  const D = brDatos();
+  const st = { Nuevo:'recibimos tu pedido', Confirmado:'tu pedido quedó confirmado', 'En producción':'tu pedido ya está en producción', Listo:'tu pedido está listo', Entregado:'gracias por tu compra', Cancelado:'tu pedido fue cancelado' }[p.estado] || 'te escribimos sobre tu pedido';
+  return `Hola ${p.nombre || ''}, te escribimos de ${D.empresa}: ${st} (${p.folio}). Total: ${money2(pedTotal(p))}${pedPagado(p) ? `, pagado ${money2(pedPagado(p))}` : ''}.${p.estado === 'Listo' && /recoger/i.test(p.entrega || '') ? ` Puedes recogerlo en ${D.dir}.` : ''}`;
+}
+function setPedidoEstado(id, estado) {
+  const p = getRec('pedidos', id); if (!p || p.estado === estado) return;
+  const patch = { id, estado, bitacora:[...(p.bitacora || []), { texto:`Estado: ${p.estado} → ${estado}`, at:Date.now(), device:deviceLabel() }] };
+  if (estado === 'Entregado') {
+    patch.entregadoEn = today();
+    if (!p.invAplicado) { (p.items || []).forEach(it => { const a = getRec('catalogo', it.articuloId); if (a && !a.sobrePedido && a.tipo !== 'Servicio') invMov(a.id, -num(it.cant), 'Pedido web entregado', { ref:p.folio, pedidoId:p.id }); }); patch.invAplicado = true; }
+  }
+  if (estado === 'Cancelado' && p.invAplicado) { (p.items || []).forEach(it => { const a = getRec('catalogo', it.articuloId); if (a && !a.sobrePedido && a.tipo !== 'Servicio') invMov(a.id, num(it.cant), 'Pedido cancelado', { ref:p.folio, pedidoId:p.id }); }); patch.invAplicado = false; }
+  upsert('pedidos', patch, { silent:true }); render(); openPedido(id);
+}
+function openPedidoForm(id) {
+  const p = id ? getRec('pedidos', id) : null; const W = webCfg();
+  openForm({ title: p ? `Editar pedido ${p.folio}` : 'Pedido manual', data: p || { fecha: today(), canal:'WhatsApp', estado:'Nuevo', entrega: W.entregaOpciones[0] },
+    fields: [ { k:'nombre', label:'Nombre', req:true }, { k:'telefono', label:'WhatsApp', type:'tel' }, { k:'fecha', label:'Fecha', type:'date' },
+      { k:'canal', label:'Canal', type:'select', options:['Web', 'WhatsApp', 'Instagram', 'Mostrador', 'Otro'] }, { k:'entrega', label:'Entrega', datalist: W.entregaOpciones }, { k:'direccion', label:'Dirección de envío', full:true },
+      { k:'clienteId', label:'Cliente registrado', type:'client', full:true }, { k:'items', label:'Productos', type:'items' }, { k:'notas', label:'Notas', type:'textarea' } ],
+    onSave: v => {
+      if (!v.clienteId && v._nuevoCliente) v.clienteId = upsert('clientes', { nombre: v._nuevoCliente, telefono: v.telefono || '', etapa:'Cliente', origen:'Tienda' }, { silent:true });
+      delete v._nuevoCliente;
+      const cat = list('catalogo');
+      v.items = (v.items || []).map(it => { const a = cat.find(x => x.nombre.toLowerCase() === String(it.desc || '').toLowerCase() || (x.sku && String(it.desc || '').includes(x.sku))); return { nombre: it.desc, cant: it.cant, pu: it.pu, articuloId: a ? a.id : '', sku: a ? a.sku || '' : '' }; });
+      const nid = upsert('pedidos', p ? { id:p.id, ...v } : { folio: pedFolio(), ...v }, { silent:true }); closeModal(); render(); openPedido(nid);
+    } });
+  setTimeout(() => { if (p && $('#itemsRows')) { $('#itemsRows').innerHTML = (p.items || []).map(it => itemRowHTML({ desc: it.nombre, cant: it.cant, pu: it.pu })).join('') || itemRowHTML({}); updateItemsTotals(); } }, 0);
+}
+
+/* Importar mensajes generados por la página web (#PEDIDO-WEB / #CITA-WEB) */
+function openWebPaste() {
+  formCtx = null;
+  openModal(`${modalHead('Pegar mensaje de WhatsApp', 'Pedidos y solicitudes de cita que salen de tu página web')}
+  <div class="modal-body space-y-3"><textarea class="inp" id="wpText" rows="10" placeholder="Copia el mensaje completo del cliente en WhatsApp y pégalo aquí"></textarea>
+  <div class="text-[12px] text-slate-500">El sistema reconoce los mensajes de la web (traen <b>#PEDIDO-WEB</b> o <b>#CITA-WEB</b>), liga cada producto con el catálogo por su SKU y crea el pedido o la cita.</div><div id="wpPrev"></div></div>
+  <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="web-paste-go">${ic('download')}Importar</button></div>`, 'lg');
+}
+function parseWebMsg(txt) {
+  const t = String(txt || '');
+  const field = k => { const m = t.match(new RegExp('^\\s*' + k + '\\s*:\\s*(.+)$', 'mi')); return m ? m[1].trim() : ''; };
+  if (/#CITA-WEB/i.test(t)) {
+    const iso = (t.match(/(\d{4}-\d{2}-\d{2})/) || [])[1] || '';
+    const hora = (field('Hora').match(/\d{1,2}:\d{2}/) || [''])[0];
+    return { kind:'cita', tipo: field('Tipo'), fecha: iso, hora: hora.length === 4 ? '0' + hora : hora, nombre: field('Nombre'), telefono: field('Tel[eé]fono'), modalidad: field('Modalidad'), notas: field('Notas') };
+  }
+  if (/#PEDIDO-WEB/i.test(t)) {
+    const items = [];
+    t.split('\n').forEach(l => { const m = l.match(/^\s*[•\-*]\s*(\d+(?:\.\d+)?)\s*[×x]\s*(.+?)(?:\s*\[([^\]]+)\])?\s*[—–-]\s*\$?\s*([\d,]+(?:\.\d+)?)/); if (m) { const cant = num(m[1]); const imp = num(m[4]); items.push({ cant, nombre: m[2].trim(), sku: (m[3] || '').trim(), pu: cant ? Math.round(imp / cant * 100) / 100 : imp }); } });
+    return { kind:'pedido', nombre: field('Nombre'), telefono: field('Tel[eé]fono'), entrega: field('Entrega'), direccion: field('Direcci[oó]n'), notas: field('Notas'), items };
+  }
+  return null;
+}
+function webPasteGo() {
+  const r = parseWebMsg($('#wpText').value);
+  if (!r) { $('#wpPrev').innerHTML = `<div class="text-sm text-red-600">No reconocí el mensaje. Debe ser el texto que genera tu página web (incluye #PEDIDO-WEB o #CITA-WEB).</div>`; return; }
+  const cliId = (() => { const d = String(r.telefono || '').replace(/\D/g, '').slice(-10); if (!d) return ''; const c = list('clientes').find(x => String(x.telefono || '').replace(/\D/g, '').slice(-10) === d); return c ? c.id : upsert('clientes', { nombre: r.nombre || 'Cliente web', telefono: r.telefono, etapa: r.kind === 'pedido' ? 'Cliente' : 'Prospecto', origen: 'Página web' }, { silent:true }); })();
+  if (r.kind === 'cita') {
+    const tipo = webCfg().citaTipos.find(x => x.nombre.toLowerCase() === r.tipo.toLowerCase());
+    const nid = upsert('citas', { tipo: r.tipo || 'Cita', fecha: r.fecha || today(), hora: r.hora || '10:00', duracion: tipo ? tipo.duracion : 30, modalidad: r.modalidad, nombre: r.nombre, telefono: r.telefono, notas: r.notas, clienteId: cliId, estado:'Solicitada', origen:'Página web' }, { silent:true });
+    closeModal(); location.hash = '#/citas'; render(); toast('Solicitud de cita importada · confírmala', 'ok'); openCitaForm(nid);
+    return;
+  }
+  const cat = list('catalogo');
+  const items = r.items.map(it => { const a = cat.find(x => it.sku && x.sku && x.sku.toLowerCase() === it.sku.toLowerCase()) || cat.find(x => x.nombre.toLowerCase() === it.nombre.replace(/\s*\(.*\)\s*$/, '').toLowerCase()); return { ...it, articuloId: a ? a.id : '' }; });
+  const nid = upsert('pedidos', { folio: pedFolio(), fecha: today(), canal:'Web', estado:'Nuevo', nombre: r.nombre, telefono: r.telefono, entrega: r.entrega, direccion: r.direccion, notas: r.notas, items, clienteId: cliId, bitacora:[{ texto:'Importado desde WhatsApp (#PEDIDO-WEB)', at:Date.now(), device:deviceLabel() }] }, { silent:true });
+  closeModal(); ui.tiendaTab = 'pedidos'; location.hash = '#/tienda'; render(); toast(`Pedido importado · ${items.filter(i => !i.articuloId).length ? 'revisa productos no ligados' : 'listo'}`, 'ok'); openPedido(nid);
+}
+
+/* ------------------------------ Publicación ------------------------------ */
+const fotoUrl = id => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200`;
+function buildPublic() {
+  const W = webCfg(); const D = brDatos(); const sm = stockMap(), rm = reservadoMap();
+  const prods = list('catalogo').filter(i => i.publicar && precioBase(i) > 0).sort((a, b) => num(a.orden) - num(b.orden) || String(a.nombre).localeCompare(String(b.nombre)));
+  const ocupados = {}; const t = today();
+  list('citas').filter(c => c.fecha >= t && !['Cancelada', 'No asistió'].includes(c.estado)).forEach(c => { (ocupados[c.fecha] = ocupados[c.fecha] || []).push([c.hora, toHM(toMin(c.hora) + num(c.duracion || 30))]); });
+  return {
+    v:1, generado: new Date().toISOString(),
+    empresa: { nombre: D.empresa, whatsapp: WA_NUM(), telefono: D.tel, web: D.web, instagram: D.ig, email: D.email, direccion: D.dir, lema: D.lema },
+    pagina: { heroTitulo: W.heroTitulo, heroTexto: W.heroTexto, servicios: W.servicios, tiendaAviso: W.tiendaAviso, entregaOpciones: W.entregaOpciones },
+    colecciones: [...new Set(prods.map(p => p.coleccion || p.tipo))],
+    productos: prods.map(p => ({ id: p.id, sku: p.sku || '', nombre: p.nombre, coleccion: p.coleccion || p.tipo, descripcion: p.descripcion || '', precio: precioBase(p), variantes: (p.variantes || []).map(v => ({ nombre: v.n, precio: num(v.p) })), precioTexto: p.precioTexto || '', unidad: p.unidad || 'pieza', personalizable: p.personalizable || '', digital: !!p.digital,
+      fotos: (p.fotos || []).map(f => f.url).filter(Boolean), sobrePedido: !!p.sobrePedido, entregaDias: num(p.entregaDias) || null,
+      disponible: p.sobrePedido ? null : Math.max(0, stockOf(p.id, sm) - (rm[p.id] || 0)), destacado: !!p.destacado, medidas: p.medidas || '', material: p.material || '' })),
+    citas: { tipos: W.citaTipos, horario: W.horario, anticipacionHoras: W.anticipacionHoras, diasMax: W.diasMax, ocupados }
+  };
+}
+function tiendaPublicar() {
+  const W = webCfg(); const pub = buildPublic();
+  const sinFoto = pub.productos.filter(p => !p.fotos.length).length;
+  const noPub = list('catalogo').filter(VENDIBLE).filter(i => !i.publicar).length;
+  return `<div class="grid lg:grid-cols-3 gap-4">
+    <div class="card lg:col-span-2 space-y-3">
+      <div class="font-bold text-lg flex items-center gap-2">${ic('globe', 'w-5 h-5')}Catálogo público</div>
+      <div class="grid grid-cols-3 gap-2 text-sm"><div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Productos publicados</div><div class="font-bold text-xl">${pub.productos.length}</div></div><div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Sin foto</div><div class="font-bold text-xl ${sinFoto ? 'text-amber-700' : ''}">${sinFoto}</div></div><div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Vendibles sin publicar</div><div class="font-bold text-xl">${noPub}</div></div></div>
+      <div class="text-sm text-slate-600">Al publicar se genera un archivo público en tu Drive (<b>/${esc(cfg.folderName)}/Web publica/catalogo_publico.json</b>) con productos marcados "Publicar en la web", precios, fotos, existencias disponibles, textos de la página y horarios libres de citas (sin nombres ni datos de clientes). Tu página web lo lee en cada visita.</div>
+      <div class="flex flex-wrap gap-2"><button class="btn btn-primary" data-act="web-publish">${ic('cloud-upload')}Publicar ahora</button><button class="btn" data-act="web-download">${ic('download')}Descargar catalogo.json</button><a class="btn" href="#/catalogo">${ic('package')}Ir al catálogo</a></div>
+      <div class="text-[12px] text-slate-500">Última publicación: <b>${W.ultimaPublicacion ? fmtDateTime(W.ultimaPublicacion) : 'nunca'}</b>${W.publicFileId ? ` · ID del archivo: <code class="select-all">${esc(W.publicFileId)}</code>` : ''}</div>
+    </div>
+    <div class="card space-y-3"><div class="font-bold">Conexión con la página</div>
+      <label class="block"><span class="lbl">Clave de API de Google (solo lectura)</span><input class="inp" id="webApiKey" value="${esc(W.apiKey)}" placeholder="AIza…"></label>
+      <label class="block"><span class="lbl">Dominio de tu página</span><input class="inp" id="webDominio" value="${esc(W.dominio)}"></label>
+      <button class="btn btn-sm" data-act="web-save-key">${ic('check')}Guardar</button>
+      <div class="rounded-xl bg-slate-50 p-3 text-[12px] space-y-1"><div class="font-semibold">Para conectar tu web (una sola vez)</div>
+        <div>1. Pulsa <b>Publicar ahora</b>.</div><div>2. En Google Cloud → Credenciales → <b>Crear credencial → Clave de API</b>. Restríngela a <b>Sitios web</b>: <code>${esc(W.dominio.replace(/\/$/, ''))}/*</code> y <code>https://cdisenolabventas-coder.github.io/*</code>, y a la API <b>Google Drive API</b>.</div>
+        <div>3. Pégala aquí y en el archivo <code>config.js</code> de tu web junto con el ID del archivo.</div></div>
+      ${W.publicFileId ? `<pre class="text-[11px] bg-slate-900 text-slate-100 rounded-xl p-3 overflow-x-auto select-all">window.CNC_WEB = {\n  fileId: '${esc(W.publicFileId)}',\n  apiKey: '${esc(W.apiKey || 'PEGA-TU-CLAVE')}'\n};</pre>` : ''}
+    </div></div>`;
+}
+function tiendaPagina() {
+  const W = webCfg();
+  return `<div class="card space-y-3 max-w-3xl" id="webTxt">
+    <div class="font-bold text-lg">Textos de la página de inicio</div>
+    <label class="block"><span class="lbl">Título principal</span><input class="inp" data-wt="heroTitulo" value="${esc(W.heroTitulo)}"></label>
+    <label class="block"><span class="lbl">Texto de presentación</span><textarea class="inp" rows="3" data-wt="heroTexto">${esc(W.heroTexto)}</textarea></label>
+    <div><div class="lbl">Servicios (título · descripción)</div><div class="space-y-2" id="wtServ">${W.servicios.map(s => `<div class="grid sm:grid-cols-3 gap-2 wt-serv"><input class="inp" data-ws="t" value="${esc(s.t)}"><input class="inp sm:col-span-2" data-ws="d" value="${esc(s.d)}"></div>`).join('')}</div><button class="btn btn-sm mt-2" data-act="wt-serv-add">${ic('plus')}Agregar servicio</button></div>
+    <label class="block"><span class="lbl">Aviso de la tienda</span><input class="inp" data-wt="tiendaAviso" value="${esc(W.tiendaAviso)}"></label>
+    <label class="block"><span class="lbl">Opciones de entrega (una por renglón)</span><textarea class="inp" rows="3" data-wt="entregaOpciones">${esc(W.entregaOpciones.join('\n'))}</textarea></label>
+    <div class="text-[12px] text-slate-500">Contacto, dirección y redes se toman de Ajustes → Papelería y membrete. Después de guardar, pulsa <b>Publicar</b>.</div>
+    <div class="flex gap-2"><button class="btn btn-primary" data-act="wt-save">${ic('check')}Guardar textos</button><button class="btn" data-act="tienda-tab" data-v="publicar">${ic('cloud-upload')}Ir a publicar</button></div></div>`;
+}
+async function webPublish() {
+  if (!Sync.hasToken()) { toast('Conecta Google Drive para publicar (Ajustes)', 'error'); return; }
+  try {
+    toast('Publicando…', 'info', 1500);
+    const r = await Sync.publishPublic(buildPublic());
+    saveWeb({ publicFileId: r.id, ultimaPublicacion: Date.now() });
+    toast('Catálogo publicado en la web', 'ok');
+  } catch (e) { toast('No se pudo publicar: ' + e.message, 'error', 6000); }
+}
+
+/* ------------------------------ Catálogo maestro ------------------------------ */
+function openCatForm(id) {
+  const i = id ? getRec('catalogo', id) : null;
+  const cols = [...new Set(list('catalogo').map(x => x.coleccion).filter(Boolean))];
+  formCtx = null;
+  openForm({ title: i ? 'Editar artículo' : 'Nuevo artículo', sub: i ? `Existencias: ${stockOf(i.id)} ${i.unidad || ''}` : '', data: i ? { ...i, variantesTxt: variantesTxt(i.variantes) } : { tipo:'Producto', unidad:'pieza' },
+    fields: [
+      { k:'nombre', label:'Nombre', req:true, full:true, ph:'Ej. Tabla de servir parota 40 cm' },
+      { k:'tipo', label:'Tipo', type:'select', options:CAT_TIPOS }, { k:'sku', label:'SKU / clave', ph:'Ej. MU-MESA-01' },
+      { k:'unidad', label:'Unidad', datalist:['pieza', 'hoja', 'm²', 'm', 'kg', 'litro', 'hora', 'juego', 'rollo'] }, { k:'proveedor', label:'Proveedor' },
+      { k:'costo', label:'Costo unitario', type:'money' }, { k:'precio', label:'Precio de venta (mostrador, IVA incluido)', type:'money' },
+      { k:'minimo', label:'Existencia mínima (alerta)', type:'number', min:0 }, { k:'sobrePedido', label:'', type:'checkbox', text:'Se fabrica sobre pedido (no lleva existencias)' },
+      { k:'notas', label:'Notas internas (espesor real, tiempo de máquina, proceso…)', type:'textarea' },
+      { k:'publicar', label:'', type:'checkbox', text:'Publicar en la página web y tienda en línea' }, { k:'destacado', label:'', type:'checkbox', text:'Destacar en la página de inicio' },
+      { k:'coleccion', label:'Colección / categoría en la web', datalist: cols.length ? cols : ['Madera Urbana', 'Navidad', 'Regalos corporativos', 'Cocina y mesa', 'Decoración'] }, { k:'precioPublico', label:'Precio web (si es distinto)', type:'money' },
+      { k:'variantesTxt', label:'Presentaciones / variantes (una por renglón: nombre | precio)', type:'textarea', rows:4, ph:'1 pieza | 89\nSet de 6 | 450' },
+      { k:'precioTexto', label:'Texto de precio (opcional)', ph:'Ej. desde $450 · según medida' }, { k:'entregaDias', label:'Días de fabricación (sobre pedido)', type:'number', min:0 },
+      { k:'medidas', label:'Medidas' }, { k:'material', label:'Material y acabado' },
+      { k:'personalizable', label:'Pregunta de personalización (opcional)', ph:'Ej. Nombres a grabar' }, { k:'digital', label:'', type:'checkbox', text:'Es archivo digital (se envía por correo/WhatsApp)' },
+      { k:'descripcion', label:'Descripción para la web', type:'textarea', rows:3 }, { k:'orden', label:'Orden en la web (menor = primero)', type:'number' }
+    ],
+    extra: i ? `<div class="mt-4 rounded-xl border border-slate-200 p-3"><div class="flex items-center justify-between gap-2 flex-wrap"><div class="font-semibold text-sm">${ic('image')} Fotos para la web</div><div class="flex gap-2"><label class="btn btn-sm cursor-pointer">${ic('upload')}Subir foto<input type="file" accept="image/*" class="hidden" data-cat-foto="${i.id}"></label><button type="button" class="btn btn-sm" data-act="cat-foto-url" data-id="${i.id}">${ic('link')}Pegar URL</button></div></div>
+      <div class="flex gap-2 flex-wrap mt-2">${(i.fotos || []).map((f, n) => `<div class="relative"><img src="${esc(fotoSrc(f.url))}" alt="" class="w-20 h-20 object-cover rounded-lg bg-slate-100"><button type="button" class="absolute -top-2 -right-2 bg-white rounded-full shadow p-1" data-act="cat-foto-del" data-id="${i.id}" data-n="${n}" aria-label="Quitar">${ic('x', 'w-3 h-3')}</button></div>`).join('') || '<div class="text-[12px] text-slate-500">Sin fotos. Las fotos se guardan en tu Drive como públicas para que la web las muestre.</div>'}</div></div>
+      <div class="mt-3 flex gap-2"><button type="button" class="btn btn-sm" data-act="inv-kardex" data-id="${i.id}">${ic('list')}Kardex</button></div>` : '<div class="mt-3 text-[12px] text-slate-500">Guarda el artículo para subir fotos.</div>',
+    onDelete: i ? () => { if (confirm('¿Eliminar artículo?')) { removeRec('catalogo', i.id); closeModal(); } } : null,
+    onSave: v => { v.variantes = parseVariantes(v.variantesTxt); delete v.variantesTxt; const nid = upsert('catalogo', i ? { id:i.id, ...v } : { fotos:[], ...v }); closeModal(); toast('Artículo guardado', 'ok'); if (!i && v.publicar) openCatForm(nid); } });
+}
+async function catFotoUpload(id, file) {
+  const a = getRec('catalogo', id); if (!a || !file) return;
+  if (!Sync.hasToken()) { toast('Conecta Google Drive para subir fotos', 'error'); return; }
+  try {
+    toast('Subiendo foto…', 'info', 1500);
+    const small = await shrinkImage(file, 1600, 0.85);
+    const r = await Sync.uploadPublicImage(small, `${a.sku || a.nombre}`.replace(/[^\w.-]+/g, '_'));
+    upsert('catalogo', { id, fotos:[...(a.fotos || []), { fileId: r.id, url: fotoUrl(r.id) }] }, { silent:true });
+    toast('Foto agregada', 'ok'); render(); openCatForm(id);
+  } catch (e) { toast('No se pudo subir: ' + e.message, 'error', 6000); }
+}
+function shrinkImage(file, max, q) {
+  return new Promise(res => {
+    if (!/^image\/(jpeg|png|webp)/.test(file.type)) return res(file);
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => { const s = Math.min(1, max / Math.max(img.width, img.height)); if (s >= 1 && file.size < 900000) { URL.revokeObjectURL(url); return res(file); }
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => { URL.revokeObjectURL(url); res(b ? new File([b], file.name.replace(/\.\w+$/, '') + '.jpg', { type:'image/jpeg' }) : file); }, 'image/jpeg', q); };
+    img.onerror = () => { URL.revokeObjectURL(url); res(file); }; img.src = url;
+  });
+}
+
+
+Object.assign(H, {
+  'inv-mov': el => openInvMov(el.dataset.id, el.dataset.dir),
+  'inv-kardex': el => openKardex(el.dataset.id),
+  'inv-conteo': () => openConteo(),
+  'inv-conteo-go': () => { const sm = stockMap(); let n = 0; $$('[data-conteo]').forEach(i => { if (i.value === '') return; const d = num(i.value) - stockOf(i.dataset.conteo, sm); if (d) { invMov(i.dataset.conteo, d, 'Ajuste por conteo físico', { ref:'Conteo ' + today() }); n++; } }); closeModal(); render(); toast(n ? `${n} ajuste(s) aplicados` : 'Sin diferencias', 'ok'); },
+  'pos-add': el => posAdd(el.dataset.id),
+  'pos-add-var': el => posAdd(el.dataset.id, +el.dataset.n),
+  'pos-col': el => { ui.posCol = el.dataset.v; render(); },
+  'pos-qty': el => { const it = ui.cart[+el.dataset.i]; if (!it) return; it.cant = num(it.cant) + num(el.dataset.d); if (it.cant <= 0) ui.cart.splice(+el.dataset.i, 1); render(); },
+  'pos-clear': () => { ui.cart = []; render(); },
+  'pos-metodo': el => { ui.posMetodo = el.dataset.v; render(); },
+  'pos-libre': () => openForm({ title:'Concepto libre', data:{ cant:1 }, fields:[ { k:'nombre', label:'Concepto', req:true, full:true }, { k:'cant', label:'Cantidad', type:'number', min:1 }, { k:'pu', label:'Precio unitario (IVA incluido)', type:'money', req:true } ], onSave: v => { ui.cart.push({ articuloId:'', nombre:v.nombre, cant: num(v.cant) || 1, pu: num(v.pu) }); closeModal(); render(); } }),
+  'pos-cobrar': () => posCobrar(),
+  'pos-ticket': el => posTicket(el.dataset.id, false),
+  'pos-cancel': el => posCancel(el.dataset.id),
+  'pos-corte': () => openCorte(today()),
+  'corte-print': el => cortePrint(el.dataset.v),
+  'cita-new': () => openCitaForm(null),
+  'cita-edit': el => openCitaForm(el.dataset.id),
+  'cita-config': () => openCitaConfig(),
+  'cc-add': () => { $('#ccTipos').insertAdjacentHTML('beforeend', ccTipoRow({})); },
+  'cc-save': () => {
+    const horario = { dias: $$('[data-cc-dia]').filter(i => i.checked).map(i => +i.dataset.ccDia) };
+    $$('[data-cc-h]').forEach(i => { horario[i.dataset.ccH] = i.dataset.ccH === 'intervalo' ? num(i.value) || 30 : i.value; });
+    const tipos = $$('#ccTipos .cc-row').map(r => ({ nombre: r.querySelector('[data-cc=nombre]').value.trim(), duracion: num(r.querySelector('[data-cc=duracion]').value) || 30, modalidades: r.querySelector('[data-cc=mods]').value.split(',').map(x => x.trim()).filter(Boolean) })).filter(t => t.nombre).map(t => ({ ...t, id: t.nombre.toLowerCase().normalize('NFD').replace(/[^\w]+/g, '-'), modalidades: t.modalidades.length ? t.modalidades : ['Presencial en el taller'] }));
+    if (!tipos.length) { toast('Agrega al menos un tipo de cita', 'error'); return; }
+    saveWeb({ horario, citaTipos: tipos, anticipacionHoras: num($('#ccAnt').value), diasMax: num($('#ccMax').value) || 30 }); closeModal(); toast('Horario guardado · publica para actualizar la web', 'ok');
+  },
+  'web-paste': () => openWebPaste(),
+  'web-paste-go': () => webPasteGo(),
+  'tienda-tab': el => { ui.tiendaTab = el.dataset.v; if (location.hash !== '#/tienda') location.hash = '#/tienda'; render(); },
+  'ped-new': () => openPedidoForm(null),
+  'ped-open': el => openPedido(el.dataset.id),
+  'ped-edit': el => openPedidoForm(el.dataset.id),
+  'ped-del': el => { if (confirm('¿Eliminar el pedido?')) { removeRec('pedidos', el.dataset.id); closeModal(); } },
+  'ped-pago': el => { const p = getRec('pedidos', el.dataset.id); if (!p) return; const saldo = Math.max(0, pedTotal(p) - pedPagado(p));
+    openForm({ title:`Pago del pedido ${p.folio}`, data:{ monto: saldo, fecha: today(), metodo:'Transferencia' }, fields:[ { k:'monto', label:'Monto', type:'money', req:true }, { k:'fecha', label:'Fecha', type:'date' }, { k:'metodo', label:'Método', type:'select', options:METODOS } ],
+      onSave: v => { upsert('movimientos', { tipo:'ingreso', fecha: v.fecha || today(), monto: v.monto, categoria: num(v.monto) < saldo ? 'Anticipo' : 'Venta mostrador', concepto:`Pedido web ${p.folio} · ${p.nombre || ''}`, metodo: v.metodo, pedidoId: p.id, proyectoId: p.proyectoId || '', adjuntos:[] }, { silent:true }); closeModal(); render(); openPedido(p.id); toast('Pago registrado en Finanzas', 'ok'); } }); },
+  'ped-proyecto': el => { const p = getRec('pedidos', el.dataset.id); if (!p) return; const pid = upsert('proyectos', { folio: newFolio(), nombre: `Pedido web ${p.folio} · ${(p.items || [])[0] ? p.items[0].nombre : ''}`.slice(0, 90), clienteId: p.clienteId || '', proceso:'Mixto', etapa:'Aprobado', importe: Math.round(pedTotal(p) / (1 + num(db.settings.iva) / 100) * 100) / 100, conIVA:true, cantidad: (p.items || []).reduce((s, it) => s + num(it.cant), 0), fechaEntrega: '', negocio:'CNC Manufacturing', notas: (p.items || []).map(it => `• ${it.cant} × ${it.nombre}`).join('\n') + (p.notas ? '\n\n' + p.notas : ''), adjuntos:[], bitacora:[{ texto:`Creado desde pedido web ${p.folio}`, at:Date.now(), device:deviceLabel() }] }, { silent:true });
+    list('movimientos').filter(m => m.pedidoId === p.id && !m.proyectoId).forEach(m => upsert('movimientos', { id:m.id, proyectoId:pid }, { silent:true }));
+    upsert('pedidos', { id:p.id, proyectoId:pid, estado: p.estado === 'Nuevo' ? 'En producción' : p.estado }, { silent:true }); render(); toast('Proyecto creado', 'ok'); openExpediente(pid); },
+  'web-publish': () => webPublish(),
+  'web-download': () => download('catalogo.json', JSON.stringify(buildPublic(), null, 1), 'application/json'),
+  'web-save-key': () => { saveWeb({ apiKey: $('#webApiKey').value.trim(), dominio: $('#webDominio').value.trim() || 'https://www.cncmanufacturingmx.com' }); toast('Guardado', 'ok'); },
+  'wt-serv-add': () => { $('#wtServ').insertAdjacentHTML('beforeend', `<div class="grid sm:grid-cols-3 gap-2 wt-serv"><input class="inp" data-ws="t" placeholder="Servicio"><input class="inp sm:col-span-2" data-ws="d" placeholder="Descripción"></div>`); },
+  'wt-save': () => { const v = {}; $$('#webTxt [data-wt]').forEach(i => { v[i.dataset.wt] = i.dataset.wt === 'entregaOpciones' ? i.value.split('\n').map(x => x.trim()).filter(Boolean) : i.value.trim(); }); v.servicios = $$('#wtServ .wt-serv').map(r => ({ t: r.querySelector('[data-ws=t]').value.trim(), d: r.querySelector('[data-ws=d]').value.trim() })).filter(x => x.t); saveWeb(v); toast('Textos guardados · publica para actualizar la web', 'ok'); },
+  'cat-foto-url': el => { const u = prompt('Pega la dirección (URL) de la imagen'); if (!u || !/^https?:\/\//.test(u.trim())) return; const a = getRec('catalogo', el.dataset.id); upsert('catalogo', { id:a.id, fotos:[...(a.fotos || []), { url:u.trim() }] }, { silent:true }); render(); openCatForm(a.id); },
+  'cat-foto-del': el => { const a = getRec('catalogo', el.dataset.id); if (!a) return; const f = (a.fotos || []).slice(); f.splice(+el.dataset.n, 1); upsert('catalogo', { id:a.id, fotos:f }, { silent:true }); render(); openCatForm(a.id); }
+});
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -3105,6 +3761,8 @@ document.addEventListener('input', e => {
   if (t.dataset.lgk != null && t.closest('#lgForm')) { t.dataset.touched = '1'; legalGenCount(); if ($('#lgPreview') && $('#lgPreview').innerHTML) legalGenPreview(); }
   if (t.dataset.qlSearch) { const q = t.value.toLowerCase().trim(); $$('#qlList [data-q]').forEach(b => { b.style.display = !q || b.dataset.q.includes(q) ? '' : 'none'; }); return; }
   if (t.dataset.expAvance) { const lbl = $('#exp_av_txt'); if (lbl) lbl.textContent = t.value + '%'; }
+  if (t.dataset.pos) { const k = { desc:'posDesc', rec:'posRec', ref:'posRef' }[t.dataset.pos]; if (k) { ui[k] = t.value; const box = $('#posTotals'); if (box) box.innerHTML = posTotalsHTML(); const b = $('[data-act="pos-cobrar"]'); if (b) b.lastChild.textContent = 'Cobrar ' + money2(cartTotals().total); } }
+  if (t.dataset.corte) { if (t.dataset.corte === 'fondo') ui.corteFondo = t.value; if (t.dataset.corte === 'contado') ui.corteContado = t.value; const f = ($('#corteFecha') || {}).value || today(); const ef = list('ventasPos').filter(v => v.fecha === f && v.estado !== 'Cancelada' && v.metodo === 'Efectivo').reduce((s, v) => s + num(v.total), 0); const r = $('#corteRes'); if (r) r.innerHTML = corteRes(ef, num(ui.corteFondo)); }
 });
 document.addEventListener('change', e => {
   const t = e.target;
@@ -3122,6 +3780,11 @@ document.addEventListener('change', e => {
   if (t.dataset.hjTipo) { const p = getRec('hjPedidos', t.dataset.hjTipo); if (p && p.tipo !== t.value) { upsert('hjPedidos', { id:p.id, tipo:t.value, bitacora: hjLog(p, `Tipo: ${hjTipoLabel(p.tipo)} → ${hjTipoLabel(t.value)}`) }, { silent:true }); render(); openHJ(p.id); } return; }
   if (t.dataset.hjPrio) { const p = getRec('hjPedidos', t.dataset.hjPrio); if (p) { upsert('hjPedidos', { id:p.id, prioridad:t.value, bitacora: hjLog(p, `Prioridad: ${t.value}`) }, { silent:true }); render(); openHJ(p.id); } return; }
   if (t.dataset.lgCtx) { legalGenFill(); return; }
+  if (t.dataset.pos === 'cli') { ui.posCli = t.value; return; }
+  if (t.dataset.corte === 'fecha') { openCorte(t.value); return; }
+  if (t.dataset.catFoto && t.files && t.files[0]) { catFotoUpload(t.dataset.catFoto, t.files[0]); return; }
+  if (t.dataset.pedEstado) { setPedidoEstado(t.dataset.pedEstado, t.value); return; }
+  if (t.id === 'fld_fecha' && formCtx && /cita/i.test(formCtx.title || '')) { const dur = num(($('#fld_duracion') || {}).value) || 30; const sl = citaSlots(t.value, dur, formCtx.data && formCtx.data.id); const dl = $('#dl_hora'); if (dl) dl.innerHTML = sl.map(x => `<option value="${x}">`).join(''); const h = $('#fld_hora'); if (h && h.parentElement) { const hint = h.parentElement.querySelector('.hint'); if (hint) hint.textContent = sl.length ? `Libres ese día: ${sl.slice(0, 12).join(', ')}` : 'Fuera de horario o sin espacios ese día'; } }
   if (t.dataset.quotePick) { const c = getRec('cotizaciones', t.value); const cs = $('#fld_clienteId'); if (c && cs && !cs.value && c.clienteId) cs.value = c.clienteId; const n = $('#fld_nombre'); if (c && n && !n.value.trim()) n.value = c.concepto || ''; const k = document.querySelector('[name=_copyQuote]'); if (k && c) k.checked = true; return; }
   if (t.dataset.lgk != null && t.type === 'checkbox') { legalGenCount(); return; }
   if (t.dataset.disTarget) { ui.disTarget = t.value; render(); return; }
