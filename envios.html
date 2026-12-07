@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cotizador de Envíos</title>
-<meta name="claude:search" content="Aplicación para cotizar y gestionar envíos locales tipo Uber Direct: se elige la dirección de entrega, se calcula al instante el costo por distancia o zonas y el tiempo estimado, y se envía la cotización por WhatsApp. Incluye un panel de envíos con solicitud simulada de repartidor y rastreo en vivo sobre un mapa radial, y un panel de configuración de tarifas y llaves de API. Parecido a un despachador de última milla o calculadora de envíos.">
+<meta name="claude:search" content="Aplicación para cotizar y gestionar envíos locales tipo Uber Direct: se elige la dirección de entrega, se calcula al instante el costo por distancia o zonas (o la tarifa real de Uber con un backend) y el tiempo estimado, y se envía la cotización por WhatsApp. Incluye un panel de envíos con solicitud simulada de repartidor y rastreo en vivo sobre un mapa radial, y un panel de configuración de tarifas y llaves de API. Parecido a un despachador de última milla o calculadora de envíos.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com/3.4.16"></script>
@@ -101,7 +101,8 @@ const DEFAULTS={
  zones:[{to:3,price:60},{to:7,price:95},{to:12,price:140},{to:20,price:210},{to:35,price:320}],
  packaging:0, marginPct:0, subsidyType:"none", subsidyVal:0, freeOver:0, round5:true,
  prepMin:10, courierMin:8, minPerKm:2.4, validMin:15, demoSpeed:1,
- uber:{clientId:"",customerId:"",env:"sandbox",backend:""}
+ state:"Jalisco",
+ uber:{env:"sandbox",backend:"",appKey:""}
 };
 
 const ST={
@@ -111,8 +112,10 @@ const ST={
  pickup_complete:{t:"Recolectado",c:"#004f8a",b:"#dcecff"},
  dropoff:{t:"En ruta",c:"#00463c",b:"#d4f3e3"},
  delivered:{t:"Entregado",c:"#065f3e",b:"#c9f0d9"},
- canceled:{t:"Cancelado",c:"#555",b:"#e8e8e8"}
+ canceled:{t:"Cancelado",c:"#555",b:"#e8e8e8"},
+ returned:{t:"Devuelto al negocio",c:"#7a2b00",b:"#ffe0d6"}
 };
+const TERMINAL=["delivered","canceled","returned"];
 const FLOW=["pending","pickup","dropoff","delivered"];
 const COURIERS=[["Luis R.","Moto · Italika 150"],["Andrea M.","Auto · Aveo gris"],["Jorge P.","Moto · Honda Cargo"],["Karla S.","Bici eléctrica"]];
 
@@ -124,13 +127,34 @@ const hhmm=t=>new Date(t).toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2-d
 const uid=p=>p+Math.random().toString(36).slice(2,8)+Date.now().toString(36).slice(-4);
 const rad=d=>d*Math.PI/180;
 function hav(a,b){const R=6371,dLa=rad(b.lat-a.lat),dLo=rad(b.lng-a.lng);const h=Math.sin(dLa/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+/* Backend de la Fase 2 (las llaves de Uber viven en el servidor, nunca aquí) */
+const LIVE=s=>s.mode==="uber"&&!!(s.uber&&s.uber.backend);
+async function api(s,path,opt={}){
+ const base=String(s.uber.backend||"").trim().replace(/\/+$/,"");
+ if(!base)throw new Error("Falta la URL del backend en Configuración");
+ let r;
+ try{r=await fetch(base+path,{method:opt.body?"POST":"GET",headers:{"Content-Type":"application/json","X-App-Key":s.uber.appKey||""},body:opt.body?JSON.stringify(opt.body):undefined})}
+ catch(e){throw new Error("No se pudo conectar con el backend (revisa la URL, tu internet y ALLOWED_ORIGINS)")}
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(j.error||("Error "+r.status));
+ return j;
+}
+function applyDelivery(x,d){
+ const ts={...(x.ts||{})};const k=d.status==="pickup_complete"?"pickup":d.status;
+ if(FLOW.includes(k)&&!ts[k])ts[k]=Date.now();
+ const c=d.courier;
+ return {...x,uberId:d.id,uberStatus:d.status,tracking:d.tracking_url||x.tracking,uberFee:d.fee,ts,updatedAt:Date.now(),
+  courier:c&&c.name?[c.name,c.vehicle||"Repartidor Uber"]:x.courier,cPhone:c&&c.phone?c.phone:x.cPhone,
+  cLoc:c&&c.lat!=null?{lat:c.lat,lng:c.lng}:x.cLoc,status:d.status==="canceled"?"canceled":x.status};
+}
 const norm=s=>s.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 
-function quote(s,km,orderTotal,at){
+function quote(s,km,orderTotal,at,u){
  let base, zone=null;
- if(s.pricing==="zonas"){const z=s.zones.find(z=>km<=z.to)||s.zones[s.zones.length-1];zone=s.zones.indexOf(z)+1;base=z.price+(km>z.to?(km-z.to)*s.perKm:0)}
+ if(u){base=u.fee}
+ else if(s.pricing==="zonas"){const z=s.zones.find(z=>km<=z.to)||s.zones[s.zones.length-1];zone=s.zones.indexOf(z)+1;base=z.price+(km>z.to?(km-z.to)*s.perKm:0)}
  else base=s.base+s.perKm*km;
- base=Math.max(base,s.minFee);
+ if(!u)base=Math.max(base,s.minFee);
  const pack=+s.packaging||0, margin=base*(+s.marginPct||0)/100;
  let sub=0;
  if(s.subsidyType==="fixed")sub=+s.subsidyVal||0;
@@ -142,12 +166,15 @@ function quote(s,km,orderTotal,at){
  const h=new Date(at).getHours(), rush=(h>=7&&h<10)||(h>=18&&h<21);
  const ride=km*s.minPerKm*(rush?1.3:1);
  const eta=s.prepMin+s.courierMin+ride;
- return {km,base,pack,margin,sub,free,total,zone,rush,etaMin:Math.round(eta),etaMax:Math.round(eta*1.25+5),validUntil:at+s.validMin*60000,carrierCost:base};
+ const ue=u&&u.dropoff_eta&&isFinite(Date.parse(u.dropoff_eta))?Math.max(5,(Date.parse(u.dropoff_eta)-at)/60000+s.prepMin):null;
+ const e2=ue||eta, vu=at+s.validMin*60000, ux=u&&u.expires?Date.parse(u.expires):NaN;
+ return {km,base,pack,margin,sub,free,total,zone,rush:u?false:rush,etaMin:Math.round(e2),etaMax:Math.round(ue?e2+10:eta*1.25+5),validUntil:isFinite(ux)?Math.min(ux,vu):vu,carrierCost:base,uber:!!u,quote_id:u?u.quote_id:null};
 }
 
 /* Estado simulado según tiempo transcurrido desde la solicitud */
 function simState(sh,now,speed){
  if(sh.status==="canceled"||sh.status==="quoted")return {status:sh.status,p:0};
+ if(sh.real){const T=sh.ts||{};return {status:sh.uberStatus||"pending",p:0,ts:[T.pending||sh.requestedAt,T.pickup,T.dropoff,T.delivered]}}
  const t=(now-sh.requestedAt)/1000*speed;
  const A=6,B=A+12,C=B+3,D=C+20;
  if(t<A)return {status:"pending",p:t/A,ts:[sh.requestedAt]};
@@ -158,6 +185,7 @@ function simState(sh,now,speed){
  return {status:"delivered",p:1,ts:[sh.requestedAt,at(A),at(B),at(D)]};
 }
 function courierPos(sh,st,origin){
+ if(sh.real)return sh.cLoc&&sh.cLoc.lat!=null?sh.cLoc:null;
  const lerp=(a,b,p)=>({lat:a.lat+(b.lat-a.lat)*p,lng:a.lng+(b.lng-a.lng)*p});
  const start={lat:origin.lat+0.018,lng:origin.lng-0.022};
  if(st.status==="pickup")return lerp(start,origin,st.p);
@@ -207,18 +235,30 @@ function QuoteView({s,onConfirm,toast}){
  const [name,setName]=useState("Mariana López");const [phone,setPhone]=useState("33 1234 5678");
  const [street,setStreet]=useState("Av. Pablo Neruda 2850, int. 4");const [order,setOrder]=useState(1450);const [manualKm,setManualKm]=useState("");
  const [notes,setNotes]=useState("Tabla de parota 60 cm · frágil");const [at,setAt]=useState(Date.now());
+ const [zip,setZip]=useState("44630");const [city,setCity]=useState("Guadalajara");const [size,setSize]=useState("medium");
+ const [geo,setGeo]=useState(null);const [uq,setUq]=useState({});
+ const live=LIVE(s);const colonia=dest?(dest.n||""):"";
  const sugg=useMemo(()=>{const n=norm(q);return n.length<1?[]:PLACES.filter(p=>norm(p.n+" "+p.c).includes(n)).slice(0,7)},[q]);
  const km=useMemo(()=>{if(manualKm!==""&&+manualKm>0)return +manualKm;return dest?Math.round(hav(s.origin,dest)*s.roadFactor*10)/10:0},[dest,manualKm,s]);
- const r=useMemo(()=>dest?quote(s,km,+order||0,at):null,[s,km,order,at,dest]);
+ useEffect(()=>{
+  if(!live||!dest){setUq({});return}
+  if(!street.trim()||!/^\d{5}$/.test(zip)||!city.trim()){setUq({error:"Para la tarifa real de Uber completa calle y número, código postal y ciudad."});return}
+  let off=false;setUq(u=>({...u,loading:true,error:null}));
+  const t=setTimeout(()=>{api(s,"/api/quote",{body:{dropoff:{street,street2:colonia,city,state:s.state,zip,lat:dest.lat,lng:dest.lng,phone:phone.replace(/\D/g,"").length===10?phone:undefined},value:+order||0}})
+   .then(d=>{if(!off){setUq({data:d});setAt(Date.now())}}).catch(e=>{if(!off)setUq({error:e.message})})},700);
+  return()=>{off=true;clearTimeout(t)};
+ },[live,dest,street,zip,city,order,s.uber.backend,s.uber.appKey,s.state]);
+ const r=useMemo(()=>dest?quote(s,km,+order||0,at,live&&uq.data?uq.data:null):null,[s,km,order,at,dest,uq,live]);
  useEffect(()=>setAt(Date.now()),[dest,manualKm,s]);
- const pick=p=>{setDest({...p,label:p.n+", "+p.c});setQ(p.n);setOpen(false);setManualKm("")};
+ const pick=p=>{setDest({...p,label:p.n+", "+p.c});setQ(p.n);setCity(p.c);setOpen(false);setManualKm("")};
+ const findExact=async()=>{setGeo({loading:true});try{const d=await api(s,"/api/geocode?q="+encodeURIComponent([street,colonia,city,s.state,zip].filter(Boolean).join(", ")));setGeo({results:d.results})}catch(e){setGeo({error:e.message})}};
+ const applyGeo=g=>{setDest({lat:g.lat,lng:g.lng,n:g.colonia,label:g.label});setQ(g.colonia||"Dirección exacta");if(g.street)setStreet(g.street);if(g.zip)setZip(g.zip);if(g.city)setCity(g.city);setGeo(null);setManualKm("")};
  const mapPick=pt=>{setDest({...pt,label:`Punto en mapa (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`});setQ("Punto en mapa");setManualKm("")};
  const key=e=>{if(!open||!sugg.length)return;if(e.key==="ArrowDown"){e.preventDefault();setHi((hi+1)%sugg.length)}if(e.key==="ArrowUp"){e.preventDefault();setHi((hi-1+sugg.length)%sugg.length)}if(e.key==="Enter"){e.preventDefault();pick(sugg[hi])}if(e.key==="Escape")setOpen(false)};
  const msg=r?`Hola ${name.split(" ")[0]||""}, te comparto la cotización de envío de ${s.business}:\n\n📍 Destino: ${street?street+", ":""}${dest.label}\n🚗 Distancia: ${r.km} km\n💲 Envío: ${r.free?"GRATIS":money(r.total)}\n⏱️ Entrega estimada: ${r.etaMin}–${r.etaMax} min después de confirmar\n\nCotización válida hasta las ${hhmm(r.validUntil)}. ¿Confirmamos tu envío?`:"";
  const wa="https://wa.me/52"+phone.replace(/\D/g,"").slice(-10)+"?text="+encodeURIComponent(msg);
  const copy=async()=>{try{await navigator.clipboard.writeText(msg);toast("Mensaje copiado")}catch(e){toast("No se pudo copiar; selecciónalo manualmente")}};
- const confirm=()=>{if(!r)return;onConfirm({id:uid("env_"),created:Date.now(),name,phone,street,notes,order:+order||0,dest:{lat:dest.lat,lng:dest.lng,label:dest.label},q:r,status:"quoted"});};
- const live=s.mode==="uber";
+ const confirm=()=>{if(!r)return;onConfirm({id:uid("env_"),created:Date.now(),name,phone,street,colonia,city,zip,state:s.state,size,notes,order:+order||0,dest:{lat:dest.lat,lng:dest.lng,label:dest.label},q:r,status:"quoted"});};
  return (<div className="wrap grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] py-6">
   <section className="grid gap-4 content-start order-2 lg:order-1">
    <div className="card p-4 grid gap-3">
@@ -228,7 +268,16 @@ function QuoteView({s,onConfirm,toast}){
      <input id="q" className="inp" value={q} autoComplete="off" onChange={e=>{setQ(e.target.value);setOpen(true);setHi(0)}} onFocus={()=>setOpen(true)} onBlur={()=>setTimeout(()=>setOpen(false),150)} onKeyDown={key} placeholder="Ej. Chapalita, Tlaquepaque…" role="combobox" aria-expanded={open}/>
      {open&&sugg.length>0&&<div className="sug" role="listbox">{sugg.map((p,i)=><button key={p.n} data-on={i===hi} onMouseDown={()=>pick(p)} role="option"><span>{p.n}<span className="mut">, {p.c}</span></span><span className="mut num">{(hav(s.origin,p)*s.roadFactor).toFixed(1)} km</span></button>)}</div>}
     </div>
-    <div><label className="lbl" htmlFor="st">Calle, número y referencias</label><input id="st" className="inp" value={street} onChange={e=>setStreet(e.target.value)}/></div>
+    <div><label className="lbl" htmlFor="st">Calle y número</label><input id="st" className="inp" value={street} onChange={e=>setStreet(e.target.value)}/></div>
+    <div className="grid grid-cols-2 gap-3">
+     <div><label className="lbl" htmlFor="zp">Código postal</label><input id="zp" className="inp num" inputMode="numeric" maxLength={5} value={zip} onChange={e=>setZip(e.target.value.replace(/\D/g,"").slice(0,5))}/></div>
+     <div><label className="lbl" htmlFor="ct">Ciudad</label><input id="ct" className="inp" value={city} onChange={e=>setCity(e.target.value)}/></div>
+    </div>
+    {live&&<div className="grid gap-2">
+     <button className="btn" onClick={findExact} disabled={!!(geo&&geo.loading)}>{geo&&geo.loading?"Buscando…":"Ubicar dirección exacta (Google)"}</button>
+     {geo&&geo.error&&<p className="text-[14px] m-0" style={{color:"var(--coral)"}}>{geo.error}</p>}
+     {geo&&geo.results&&(geo.results.length?geo.results.map((g,i)=><button key={i} className="btn" style={{justifyContent:"flex-start",whiteSpace:"normal",textAlign:"left"}} onClick={()=>applyGeo(g)}>{g.label}</button>):<p className="mut text-[14px] m-0">Sin resultados; revisa la calle y el código postal.</p>)}
+    </div>}
     <div className="grid grid-cols-2 gap-3">
      <div><label className="lbl" htmlFor="km">Distancia manual (km)</label><input id="km" className="inp num" inputMode="decimal" value={manualKm} placeholder={km?String(km):"auto"} onChange={e=>setManualKm(e.target.value.replace(/[^\d.]/g,""))}/></div>
      <div><label className="lbl" htmlFor="ord">Monto del pedido</label><input id="ord" className="inp num" inputMode="numeric" value={order} onChange={e=>setOrder(e.target.value.replace(/\D/g,""))}/></div>
@@ -239,6 +288,7 @@ function QuoteView({s,onConfirm,toast}){
     <div><label className="lbl" htmlFor="nm">Nombre</label><input id="nm" className="inp" value={name} onChange={e=>setName(e.target.value)}/></div>
     <div><label className="lbl" htmlFor="ph">WhatsApp (10 dígitos)</label><input id="ph" className="inp num" inputMode="tel" value={phone} onChange={e=>setPhone(e.target.value)}/></div>
     <div><label className="lbl" htmlFor="nt">Contenido / notas para el repartidor</label><input id="nt" className="inp" value={notes} onChange={e=>setNotes(e.target.value)}/></div>
+    <div><label className="lbl" htmlFor="sz">Tamaño del paquete</label><select id="sz" className="inp" value={size} onChange={e=>setSize(e.target.value)}><option value="small">Chico (cabe en mochila)</option><option value="medium">Mediano (caja de zapatos)</option><option value="large">Grande (requiere auto)</option><option value="xlarge">Extra grande</option></select></div>
     <p className="mut text-[13px] m-0">Los datos precargados son de ejemplo.</p>
    </div>
   </section>
@@ -246,7 +296,8 @@ function QuoteView({s,onConfirm,toast}){
    <Radar origin={s.origin} dest={dest} settings={s} onPick={mapPick} places={PLACES} h={380}/>
    {r&&<div className="price p-5 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,300px)]">
     <div>
-     <div className="flex flex-wrap gap-2 items-center mb-2"><span className="pill" style={{borderColor:"#ffffff44",color:"#cfe3dc"}}>{live?"Uber Direct · pendiente de backend, se usa el simulador":"Simulador local"}</span>{r.rush&&<span className="pill" style={{borderColor:"var(--coral)",color:"var(--coral)"}}>Hora pico +30% tiempo</span>}</div>
+     <div className="flex flex-wrap gap-2 items-center mb-2"><span className="pill" style={{borderColor:"#ffffff44",color:"#cfe3dc"}}>{!live?(s.mode==="uber"?"Uber Direct sin backend · estimado local":"Simulador local"):uq.loading?"Uber Direct · cotizando…":uq.data?("Uber Direct · tarifa real"+(s.uber.env==="production"?"":" (sandbox)")):"Uber Direct · estimado local"}</span>{r.rush&&<span className="pill" style={{borderColor:"var(--coral)",color:"var(--coral)"}}>Hora pico +30% tiempo</span>}</div>
+     {live&&uq.error&&<div className="text-[14px] mb-2" style={{color:"var(--coral)"}}>{uq.error}</div>}
      <div style={{color:"#cfe3dc"}} className="text-[15px]">Envío a {dest.label}</div>
      <div className="big disp num">{r.free?"Gratis":money(r.total).replace(" MXN","")}<span className="text-xl font-semibold" style={{color:"#cfe3dc"}}> MXN</span></div>
      <div className="text-lg font-semibold">Llega en {r.etaMin}–{r.etaMax} min · <span className="num">{r.km} km</span></div>
@@ -258,12 +309,12 @@ function QuoteView({s,onConfirm,toast}){
      </div>
     </div>
     <div className="text-[15px]">
-     <div className="row"><span>{s.pricing==="zonas"?`Tarifa zona ${r.zone}`:`Base ${money(s.base)} + ${r.km} km × $${s.perKm}`}</span><span className="num">{money(r.base)}</span></div>
+     <div className="row"><span>{r.uber?"Tarifa Uber Direct":s.pricing==="zonas"?`Tarifa zona ${r.zone}`:`Base ${money(s.base)} + ${r.km} km × $${s.perKm}`}</span><span className="num">{money(r.base)}</span></div>
      {r.pack>0&&<div className="row"><span>Empaque</span><span className="num">{money(r.pack)}</span></div>}
      {r.margin>0&&<div className="row"><span>Margen {s.marginPct}%</span><span className="num">{money(r.margin)}</span></div>}
      {r.sub>0&&<div className="row"><span>{r.free?`Envío gratis (pedido ≥ ${money(s.freeOver)})`:"Subsidio del negocio"}</span><span className="num">−{money(r.sub)}</span></div>}
      <div className="row font-bold" style={{borderBottom:0}}><span>Cobro al cliente</span><span className="num">{money(r.total)}</span></div>
-     <div className="row" style={{borderBottom:0,color:"#cfe3dc"}}><span>Costo estimado del repartidor</span><span className="num">{money(r.carrierCost)}</span></div>
+     <div className="row" style={{borderBottom:0,color:"#cfe3dc"}}><span>{r.uber?"Lo que cobra Uber":"Costo estimado del repartidor"}</span><span className="num">{money(r.carrierCost)}</span></div>
     </div>
    </div>}
   </section>
@@ -273,8 +324,20 @@ function QuoteView({s,onConfirm,toast}){
 /* ---------- Vista: Envíos (administración) ---------- */
 function ShipView({s,list,now,update,remove,openTrack,toast}){
  const [f,setF]=useState("activos");
- const rows=list.map(x=>({...x,st:simState(x,now,s.demoSpeed)})).filter(x=>f==="todos"||(f==="activos"?!["delivered","canceled"].includes(x.st.status):["delivered","canceled"].includes(x.st.status))).sort((a,b)=>b.created-a.created);
- const request=x=>{const c=COURIERS[Math.floor(Math.random()*COURIERS.length)];update(x.id,{status:"live",requestedAt:Date.now(),uberId:"del_"+Math.random().toString(36).slice(2,14),courier:c,trackToken:Math.random().toString(36).slice(2,10)});toast("Repartidor solicitado (simulación)")};
+ const rows=list.map(x=>({...x,st:simState(x,now,s.demoSpeed)})).filter(x=>f==="todos"||(f==="activos"?!TERMINAL.includes(x.st.status):TERMINAL.includes(x.st.status))).sort((a,b)=>b.created-a.created);
+ const [busy,setBusy]=useState("");const live=LIVE(s);
+ const request=async x=>{
+  if(live&&x.zip){setBusy(x.id);try{
+   const q=x.q.quote_id&&x.q.validUntil>Date.now()?x.q.quote_id:undefined;
+   const d=await api(s,"/api/deliveries",{body:{quote_id:q,external_id:x.id,value:x.order,dropoff:{name:x.name,phone:x.phone,street:x.street,street2:x.colonia,city:x.city,state:x.state||s.state,zip:x.zip,lat:x.dest.lat,lng:x.dest.lng,notes:x.notes},items:[{name:x.notes||"Pedido",quantity:1,size:x.size||"medium"}]}});
+   update(x.id,applyDelivery({status:"live",real:true,requestedAt:Date.now(),ts:{}},d));toast("Repartidor solicitado a Uber");
+  }catch(e){toast("Uber: "+e.message)}finally{setBusy("")}return}
+  if(live)toast("Este envío no tiene código postal: se simula");
+  const c=COURIERS[Math.floor(Math.random()*COURIERS.length)];update(x.id,{status:"live",requestedAt:Date.now(),uberId:"del_"+Math.random().toString(36).slice(2,14),courier:c,trackToken:Math.random().toString(36).slice(2,10)});toast("Repartidor solicitado (simulación)")};
+ const cancel=async x=>{
+  if(x.real){setBusy(x.id);try{const d=await api(s,"/api/delivery?id="+encodeURIComponent(x.uberId)+"&action=cancel",{body:{}});update(x.id,applyDelivery(x,d));toast("Envío cancelado en Uber")}catch(e){toast("Uber: "+e.message)}finally{setBusy("")}return}
+  update(x.id,{status:"canceled"});toast("Envío cancelado");
+ };
  const counts=list.reduce((a,x)=>{const k=simState(x,now,s.demoSpeed).status;a[k]=(a[k]||0)+1;return a},{});
  return (<div className="wrap py-6 grid gap-4">
   <div className="flex flex-wrap items-end justify-between gap-3">
@@ -285,7 +348,7 @@ function ShipView({s,list,now,update,remove,openTrack,toast}){
   {rows.map(x=>{const st=ST[x.st.status];const idx=FLOW.indexOf(x.st.status==="pickup_complete"?"pickup":x.st.status);const active=!["quoted","delivered","canceled"].includes(x.st.status);
    return (<article key={x.id} className="card p-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] items-start">
     <div className="grid gap-1">
-     <div className="flex flex-wrap items-center gap-2"><span className="pill" style={{background:st.b,color:st.c,borderColor:"transparent"}}>{st.t}</span><span className="mut text-[13px] num">{x.id} · {hhmm(x.created)}</span>{x.sample&&<span className="mut text-[13px]">ejemplo</span>}</div>
+     <div className="flex flex-wrap items-center gap-2"><span className="pill" style={{background:st.b,color:st.c,borderColor:"transparent"}}>{st.t}</span><span className="mut text-[13px] num">{x.id} · {hhmm(x.created)}</span>{x.sample&&<span className="mut text-[13px]">ejemplo</span>}{x.real&&<span className="pill">Uber Direct{s.uber.env==="production"?"":" · sandbox"}</span>}</div>
      <div className="text-lg font-semibold">{x.name} <span className="mut font-normal">· {x.phone}</span></div>
      <div>{x.street?x.street+", ":""}{x.dest.label}</div>
      <div className="mut text-[15px]"><span className="num">{x.q.km} km</span> · cobro <span className="num">{money(x.q.total)}</span> · costo repartidor <span className="num">{money(x.q.carrierCost)}</span>{x.notes?" · "+x.notes:""}</div>
@@ -293,11 +356,11 @@ function ShipView({s,list,now,update,remove,openTrack,toast}){
      {x.st.status!=="quoted"&&x.st.status!=="canceled"&&<div className="steps mt-2" aria-label="Progreso">{FLOW.map((k,i)=><div key={k} className={"step "+(i<=idx?"on":"")} title={ST[k].t}/>)}</div>}
     </div>
     <div className="flex flex-wrap gap-2 md:justify-end md:max-w-[340px]">
-     {x.st.status==="quoted"&&<button className="btn btn-p" onClick={()=>request(x)}>Pedir repartidor Uber ahora</button>}
+     {x.st.status==="quoted"&&<button className="btn btn-p" disabled={!!busy} onClick={()=>request(x)}>{busy===x.id?"Solicitando…":live?"Pedir repartidor Uber ahora":"Pedir repartidor (simulado)"}</button>}
      {x.uberId&&<button className="btn" onClick={()=>openTrack(x.id)}>Ver rastreo</button>}
-     {x.uberId&&x.st.status!=="canceled"&&<a className="btn btn-wa" target="_blank" rel="noopener" href={"https://wa.me/52"+x.phone.replace(/\D/g,"").slice(-10)+"?text="+encodeURIComponent(`Hola ${x.name.split(" ")[0]}, tu pedido de ${s.business} ya va en camino 🚚\nRepartidor: ${x.courier[0]} (${x.courier[1]})\n${s.mode==="uber"?"Sigue tu entrega en vivo: (enlace de Uber)":"Te avisamos al llegar."}`)}>Avisar al cliente</a>}
-     {(x.st.status==="quoted"||x.st.status==="pending")&&<button className="btn" onClick={()=>{update(x.id,{status:"canceled"});toast("Envío cancelado")}}>Cancelar</button>}
-     {["delivered","canceled"].includes(x.st.status)&&<button className="btn" onClick={()=>remove(x.id)}>Archivar</button>}
+     {x.uberId&&x.st.status!=="canceled"&&<a className="btn btn-wa" target="_blank" rel="noopener" href={"https://wa.me/52"+x.phone.replace(/\D/g,"").slice(-10)+"?text="+encodeURIComponent(`Hola ${x.name.split(" ")[0]}, tu pedido de ${s.business} ya va en camino 🚚\nRepartidor: ${x.courier?x.courier[0]+" ("+x.courier[1]+")":"se está asignando"}\n${x.tracking?"Sigue tu entrega en vivo: "+x.tracking:"Te avisamos al llegar."}`)}>Avisar al cliente</a>}
+     {(x.st.status==="quoted"||x.st.status==="pending"||(x.real&&x.st.status==="pickup"))&&<button className="btn" disabled={busy===x.id} onClick={()=>cancel(x)}>Cancelar</button>}
+     {TERMINAL.includes(x.st.status)&&<button className="btn" onClick={()=>remove(x.id)}>Archivar</button>}
     </div>
    </article>)})}
  </div>);
@@ -307,25 +370,35 @@ function TrackModal({s,sh,now,close}){
  const st=simState(sh,now,s.demoSpeed);const cp=courierPos(sh,st,s.origin);
  const steps=[["pending","Buscando repartidor"],["pickup","En camino a recolectar"],["dropoff","En ruta"],["delivered","Entregado"]];
  const cur=FLOW.indexOf(st.status==="pickup_complete"?"pickup":st.status);
- const url=`(simulado) seguimiento ${sh.trackToken}`;
+ const url=sh.tracking||`(simulado) seguimiento ${sh.trackToken}`;
  useEffect(()=>{const k=e=>e.key==="Escape"&&close();addEventListener("keydown",k);return()=>removeEventListener("keydown",k)},[]);
  return (<div className="scrim" onClick={e=>e.target===e.currentTarget&&close()}><div className="modal p-5 grid gap-4" role="dialog" aria-modal="true" aria-label="Rastreo del envío">
   <div className="flex justify-between items-start gap-3"><div><h2 className="text-2xl font-bold m-0">{ST[st.status].t}</h2><div className="mut text-[15px]">{sh.name} · {sh.dest.label}</div></div><button className="btn" onClick={close} aria-label="Cerrar">Cerrar</button></div>
   <Radar origin={s.origin} dest={sh.dest} courier={cp} settings={s} places={[]} h={320}/>
   <ol className="grid gap-2 m-0 p-0 list-none">{steps.map(([k,t],i)=><li key={k} className="flex justify-between gap-3 py-1" style={{borderBottom:"1px solid var(--line)",color:i<=cur?"var(--ink)":"var(--mut)",fontWeight:i===cur?700:400}}><span>{i<=cur?"●":"○"} {t}</span><span className="num">{st.ts&&st.ts[i]?hhmm(st.ts[i]):"—"}</span></li>)}</ol>
-  <div className="card p-3 text-[14px] grid gap-1"><div><b>delivery_id:</b> <code style={{overflowWrap:"anywhere"}}>{sh.uberId}</code></div><div><b>tracking_url:</b> <code style={{overflowWrap:"anywhere"}}>{url}</code></div><div className="mut">Con Uber Direct conectado, este enlace es el que devuelve la API y lo puedes reenviar al cliente.</div></div>
+  <div className="card p-3 text-[14px] grid gap-1"><div><b>delivery_id:</b> <code style={{overflowWrap:"anywhere"}}>{sh.uberId}</code></div><div><b>tracking_url:</b> {sh.tracking?<a href={sh.tracking} target="_blank" rel="noopener" style={{overflowWrap:"anywhere"}}>{sh.tracking}</a>:<code style={{overflowWrap:"anywhere"}}>{url}</code>}</div>{sh.cPhone&&<div><b>Teléfono del repartidor:</b> <span className="num">{sh.cPhone}</span></div>}<div className="mut">{sh.real?"Enlace real de Uber: compártelo con tu cliente.":"Con Uber Direct conectado, aquí aparece el enlace real que devuelve la API."}</div></div>
  </div></div>);
 }
 
 /* ---------- Vista: Configuración ---------- */
 function SettingsView({s,set,reset,toast}){
- const [secret,setSecret]=useState("");const [test,setTest]=useState("");
+ const [test,setTest]=useState("");
  const u=(k,v)=>set({...s,[k]:v});const n=(k)=>e=>u(k,e.target.value===""?"":+e.target.value);
  const uo=(k,v)=>set({...s,origin:{...s.origin,[k]:v}});const uu=(k,v)=>set({...s,uber:{...s.uber,[k]:v}});
  const sample=quote(s,6,0,new Date().setHours(13));
  const F=({id,label,children})=><div><label className="lbl" htmlFor={id}>{label}</label>{children}</div>;
- const runTest=()=>{const miss=[!s.uber.clientId&&"Client ID",!secret&&"Client Secret",!s.uber.customerId&&"Customer ID"].filter(Boolean);
-  setTest(miss.length?`Faltan: ${miss.join(", ")}.`:s.uber.backend?`Listo para Fase 2: el servidor en ${s.uber.backend} pedirá el token OAuth (grant_type=client_credentials, scope=eats.deliveries) y luego llamará a /v1/customers/${s.uber.customerId}/delivery_quotes.`:"Credenciales completas. Falta el backend (Fase 2): este navegador no debe llamar a Uber con tu Client Secret, por eso aún se cotiza con el simulador.")};
+ const runTest=async()=>{
+  if(!s.uber.backend){setTest("Escribe la URL del backend (la que te da Vercel en la Fase 3).");return}
+  setTest("Probando conexión…");
+  try{const h=await api(s,"/api/health?ping=1");
+   setTest([h.ok?"Conexión correcta.":"El servidor responde, pero falta configuración:",
+    "Modo: "+h.mode,
+    "Credenciales de Uber: "+(h.uber_credentials?"sí":"faltan")+(h.uber_login==="ok"?" · inicio de sesión correcto":h.uber_login?" · "+h.uber_login:""),
+    "Recolección: "+(h.pickup?(h.pickup_name||"configurada"):h.pickup_error),
+    "Dirección exacta con Google: "+(h.google_geocoding?"sí":"no configurada"),
+    "Webhooks: "+(h.webhooks?"firma configurada":"sin configurar")].join("\n"))}
+  catch(e){setTest("No funcionó: "+e.message)}
+ };
  return (<div className="wrap py-6 grid gap-5 lg:grid-cols-2">
   <section className="card p-4 grid gap-3 content-start">
    <h2 className="text-xl font-bold m-0">Negocio y punto de recolección</h2>
@@ -335,18 +408,18 @@ function SettingsView({s,set,reset,toast}){
     <div><label className="lbl" htmlFor="la">Latitud</label><input id="la" className="inp num" value={s.origin.lat} onChange={e=>uo("lat",+e.target.value||0)}/></div>
     <div><label className="lbl" htmlFor="lo">Longitud</label><input id="lo" className="inp num" value={s.origin.lng} onChange={e=>uo("lng",+e.target.value||0)}/></div>
    </div>
+   <div><label className="lbl" htmlFor="sta">Estado (para las direcciones)</label><input id="sta" className="inp" value={s.state||""} onChange={e=>u("state",e.target.value)}/></div>
    <p className="mut text-[13px] m-0">En Google Maps: clic derecho sobre tu negocio y copia las coordenadas. La ubicación actual es de ejemplo.</p>
    <h2 className="text-xl font-bold m-0 mt-3">Uber Direct</h2>
    <div className="flex gap-2 flex-wrap">{[["sim","Simulador local"],["uber","Uber Direct API"]].map(([k,t])=><button key={k} className={"btn "+(s.mode===k?"btn-p":"")} onClick={()=>u("mode",k)} aria-pressed={s.mode===k}>{t}</button>)}</div>
-   <div><label className="lbl" htmlFor="ci">Client ID</label><input id="ci" className="inp" value={s.uber.clientId} onChange={e=>uu("clientId",e.target.value.trim())} autoComplete="off"/></div>
-   <div><label className="lbl" htmlFor="cs">Client Secret (no se guarda en este navegador)</label><input id="cs" type="password" className="inp" value={secret} onChange={e=>setSecret(e.target.value)} autoComplete="off"/></div>
-   <div><label className="lbl" htmlFor="cu">Customer ID</label><input id="cu" className="inp" value={s.uber.customerId} onChange={e=>uu("customerId",e.target.value.trim())} autoComplete="off"/></div>
+   <div><label className="lbl" htmlFor="be">URL del backend</label><input id="be" className="inp" value={s.uber.backend} placeholder="https://tu-proyecto.vercel.app" onChange={e=>uu("backend",e.target.value.trim())} autoComplete="off"/></div>
    <div className="grid grid-cols-2 gap-3">
+    <div><label className="lbl" htmlFor="ak">Llave de la app</label><input id="ak" type="password" className="inp" value={s.uber.appKey||""} onChange={e=>uu("appKey",e.target.value.trim())} autoComplete="off"/></div>
     <div><label className="lbl" htmlFor="en">Entorno</label><select id="en" className="inp" value={s.uber.env} onChange={e=>uu("env",e.target.value)}><option value="sandbox">Pruebas (sandbox)</option><option value="production">Producción</option></select></div>
-    <div><label className="lbl" htmlFor="be">URL del backend</label><input id="be" className="inp" value={s.uber.backend} placeholder="Fase 2" onChange={e=>uu("backend",e.target.value.trim())}/></div>
    </div>
+   <p className="mut text-[13px] m-0">El Client ID, Client Secret y Customer ID de Uber se guardan en el servidor (variables de entorno de Vercel), nunca en este navegador. La llave de la app es la misma frase que pongas en APP_KEY.</p>
    <div className="flex gap-2 flex-wrap"><button className="btn btn-p" onClick={runTest}>Verificar configuración</button></div>
-   {test&&<div className="card p-3 text-[15px]" style={{background:"var(--bg)"}}>{test}</div>}
+   {test&&<div className="card p-3 text-[15px]" style={{background:"var(--bg)",whiteSpace:"pre-line"}} role="status">{test}</div>}
   </section>
   <section className="card p-4 grid gap-3 content-start">
    <h2 className="text-xl font-bold m-0">Reglas de tarifa (simulador)</h2>
@@ -394,7 +467,14 @@ function App(){
  useEffect(()=>save("env.settings",s),[s]);useEffect(()=>save("env.list",list),[list]);
  const toast=useCallback(m=>{setMsg(m);clearTimeout(window.__tt);window.__tt=setTimeout(()=>setMsg(""),2600)},[]);
  const go=k=>{setTab(k);try{history.replaceState(null,"","#"+k)}catch(e){location.hash=k}};
- const active=list.filter(x=>{const k=simState(x,now,s.demoSpeed).status;return !["delivered","canceled"].includes(k)}).length;
+ const active=list.filter(x=>{const k=simState(x,now,s.demoSpeed).status;return !TERMINAL.includes(k)}).length;
+ const listRef=useRef(list);listRef.current=list;
+ useEffect(()=>{
+  if(!LIVE(s))return;
+  const tick=async()=>{for(const x of listRef.current.filter(x=>x.real&&x.uberId&&x.status!=="canceled"&&!TERMINAL.includes(x.uberStatus))){
+   try{const d=await api(s,"/api/delivery?id="+encodeURIComponent(x.uberId));setList(l=>l.map(y=>y.id===x.id?applyDelivery(y,d):y))}catch(e){}}};
+  tick();const i=setInterval(tick,15000);return()=>clearInterval(i);
+ },[s.mode,s.uber.backend,s.uber.appKey]);
  const sh=track&&list.find(x=>x.id===track);
  return (<>
   <header className="top band">
@@ -409,7 +489,7 @@ function App(){
    {tab==="envios"&&<ShipView s={s} list={list} now={now} toast={toast} openTrack={setTrack} update={(id,p)=>setList(l=>l.map(x=>x.id===id?{...x,...p}:x))} remove={id=>setList(l=>l.filter(x=>x.id!==id))}/>}
    {tab==="ajustes"&&<SettingsView s={s} set={setS} reset={()=>setS(DEFAULTS)} toast={toast}/>}
   </main>
-  <footer className="band py-6 mut text-[13px]"><div className="wrap">Prototipo Fase 1 · tarifas, colonias y rastreo simulados en el navegador. Los datos se guardan solo en este dispositivo.</div></footer>
+  <footer className="band py-6 mut text-[13px]"><div className="wrap">{LIVE(s)?"Conectado al backend de Uber Direct. Las cotizaciones y repartidores son reales":"Modo simulador: tarifas, colonias y rastreo calculados en el navegador"}. Los envíos se guardan en este dispositivo.</div></footer>
   {sh&&<TrackModal s={s} sh={sh} now={now} close={()=>setTrack(null)}/>}
   {msg&&<div className="toast" role="status">{msg}</div>}
  </>);
