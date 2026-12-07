@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cotizador de Envíos</title>
+<meta name="claude:search" content="Aplicación para cotizar y gestionar envíos locales tipo Uber Direct: se elige la dirección de entrega, se calcula al instante el costo por distancia o zonas y el tiempo estimado, y se envía la cotización por WhatsApp. Incluye un panel de envíos con solicitud simulada de repartidor y rastreo en vivo sobre un mapa radial, y un panel de configuración de tarifas y llaves de API. Parecido a un despachador de última milla o calculadora de envíos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<style>
+/* VOICE work tool for a shop counter: precise, fast, calm
+   IDEA a dispatch board: delivery zones drawn as rings around the workshop, like a courier radar
+   PICTURE radial map with zone rings, destination pin, route arc and a live courier dot
+   COLOUR deep transit green ground, lime-white for the price, coral for alerts, white working surfaces
+   TYPE Inter Tight 700 display + Inter text
+   LAYOUT laptop: form column left, radar + big price right; phone: title, radar, price, form */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b1714);--ink:light-dark(#0f1f1b,#e6f0ec);--mut:light-dark(#566863,#9db2ab);
+--line:light-dark(#dbe4e0,#21352f);--panel:light-dark(#f3f7f5,#11221e);--field:light-dark(#ffffff,#0e1c19);
+--green:light-dark(#00463c,#06302a);--green2:light-dark(#0b5a4d,#0d4339);--lime:#e6f5c8;--coral:#ff6f59;--ok:light-dark(#0a7a55,#5fd3a1)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.disp{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.05}
+.band{padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--green);color:#fff}
+.tab{color:#cfe3dc;padding:10px 14px;border-radius:10px 10px 0 0;font-weight:600;min-height:44px;white-space:nowrap}
+.tab[aria-selected=true]{background:var(--bg);color:var(--ink)}
+.tab:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.lbl{display:block;font-size:13px;font-weight:600;color:var(--mut);margin-bottom:4px}
+.inp{width:100%;font:16px Inter,sans-serif;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border-radius:10px;font-weight:600;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover{border-color:var(--mut)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-p{background:var(--green);border-color:var(--green);color:#fff}
+.btn-p:hover{background:var(--green2)}
+.btn-wa{background:#1f9d55;border-color:#1f9d55;color:#fff}
+.btn-c{background:var(--coral);border-color:var(--coral);color:#2a0b05}
+.price{background:var(--green);color:#fff;border-radius:14px}
+.price .big{color:var(--lime);font-size:clamp(44px,6vw,64px);font-weight:800}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mut{color:var(--mut)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;border:1px solid var(--line)}
+.fig{position:relative;min-height:340px;border-radius:14px;overflow:hidden;background:light-dark(#eef5f1,#0d1e1a);border:1px solid var(--line)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+svg text{paint-order:stroke;stroke:light-dark(#eef5f1,#0d1e1a);stroke-width:4px;font-family:Inter,sans-serif}
+.sug{position:absolute;z-index:20;left:0;right:0;top:100%;margin-top:4px;background:var(--field);border:1px solid var(--line);border-radius:10px;max-height:260px;overflow:auto;box-shadow:0 8px 24px rgb(0 0 0/.12)}
+.sug button{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:10px 12px;min-height:44px;background:none;border:0;color:var(--ink);font:15px Inter,sans-serif;cursor:pointer}
+.sug button:hover,.sug button[data-on=true]{background:var(--panel)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgb(255 255 255/.14)}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.step{height:6px;border-radius:6px;background:var(--line)}
+.step.on{background:var(--ok)}
+.scrim{position:fixed;inset:0;background:rgb(0 0 0/.45);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{background:var(--bg);color:var(--ink);border-radius:16px;width:min(760px,100%);max-height:92vh;overflow:auto}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:60;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;max-width:calc(100% - 32px)}
+.courier{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{r:11}}
+@media (prefers-reduced-motion:reduce){.courier{animation:none}}
+@media(max-width:600px){.steps{gap:4px}}
+</style>
+</head>
+<body>
+<div id="root"><div class="top band" style="padding-block:28px"><h1 style="font-size:32px;margin:0">Cotizador de envíos</h1><p style="margin:8px 0 0;color:#cfe3dc">Cargando la aplicación…</p></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script type="text/babel" data-presets="react">
+{
+const {useState,useEffect,useRef,useMemo,useCallback}=React;
+const EMBED=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+
+/* ---------- Datos de ejemplo (zona metropolitana de Guadalajara) ---------- */
+const PLACES=[
+ {n:"Providencia",c:"Guadalajara",lat:20.6930,lng:-103.3880},
+ {n:"Colonia Americana",c:"Guadalajara",lat:20.6740,lng:-103.3700},
+ {n:"Centro Histórico",c:"Guadalajara",lat:20.6767,lng:-103.3475},
+ {n:"Chapalita",c:"Zapopan",lat:20.6670,lng:-103.4000},
+ {n:"Colomos",c:"Guadalajara",lat:20.7050,lng:-103.3960},
+ {n:"Zapopan Centro",c:"Zapopan",lat:20.7210,lng:-103.3910},
+ {n:"Puerta de Hierro",c:"Zapopan",lat:20.7100,lng:-103.4120},
+ {n:"Valle Real",c:"Zapopan",lat:20.7400,lng:-103.4350},
+ {n:"Oblatos",c:"Guadalajara",lat:20.6950,lng:-103.3050},
+ {n:"Tlaquepaque Centro",c:"San Pedro Tlaquepaque",lat:20.6400,lng:-103.3120},
+ {n:"Tonalá Centro",c:"Tonalá",lat:20.6240,lng:-103.2340},
+ {n:"Santa Anita",c:"Tlajomulco",lat:20.5630,lng:-103.4520},
+ {n:"Tlajomulco Centro",c:"Tlajomulco",lat:20.4730,lng:-103.4430},
+ {n:"El Salto",c:"El Salto",lat:20.5180,lng:-103.1830},
+ {n:"Ciudad Granja",c:"Zapopan",lat:20.6800,lng:-103.4300},
+ {n:"Jardines del Bosque",c:"Guadalajara",lat:20.6600,lng:-103.3830}
+];
+
+const DEFAULTS={
+ business:"CNC Manufacturing",
+ origin:{label:"Taller (ejemplo) · Av. Vallarta, Zapopan",lat:20.6767,lng:-103.3870},
+ mode:"sim", pricing:"km", base:50, perKm:12, minFee:60, roadFactor:1.35,
+ zones:[{to:3,price:60},{to:7,price:95},{to:12,price:140},{to:20,price:210},{to:35,price:320}],
+ packaging:0, marginPct:0, subsidyType:"none", subsidyVal:0, freeOver:0, round5:true,
+ prepMin:10, courierMin:8, minPerKm:2.4, validMin:15, demoSpeed:1,
+ uber:{clientId:"",customerId:"",env:"sandbox",backend:""}
+};
+
+const ST={
+ quoted:{t:"Por despachar",c:"#8a6d00",b:"#fff1bf"},
+ pending:{t:"Buscando repartidor",c:"#7a2b00",b:"#ffe0d6"},
+ pickup:{t:"En camino a recolectar",c:"#004f8a",b:"#dcecff"},
+ pickup_complete:{t:"Recolectado",c:"#004f8a",b:"#dcecff"},
+ dropoff:{t:"En ruta",c:"#00463c",b:"#d4f3e3"},
+ delivered:{t:"Entregado",c:"#065f3e",b:"#c9f0d9"},
+ canceled:{t:"Cancelado",c:"#555",b:"#e8e8e8"}
+};
+const FLOW=["pending","pickup","dropoff","delivered"];
+const COURIERS=[["Luis R.","Moto · Italika 150"],["Andrea M.","Auto · Aveo gris"],["Jorge P.","Moto · Honda Cargo"],["Karla S.","Bici eléctrica"]];
+
+/* ---------- Utilidades ---------- */
+const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const money=v=>"$"+Math.round(v).toLocaleString("es-MX")+" MXN";
+const hhmm=t=>new Date(t).toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2-digit"});
+const uid=p=>p+Math.random().toString(36).slice(2,8)+Date.now().toString(36).slice(-4);
+const rad=d=>d*Math.PI/180;
+function hav(a,b){const R=6371,dLa=rad(b.lat-a.lat),dLo=rad(b.lng-a.lng);const h=Math.sin(dLa/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+const norm=s=>s.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+
+function quote(s,km,orderTotal,at){
+ let base, zone=null;
+ if(s.pricing==="zonas"){const z=s.zones.find(z=>km<=z.to)||s.zones[s.zones.length-1];zone=s.zones.indexOf(z)+1;base=z.price+(km>z.to?(km-z.to)*s.perKm:0)}
+ else base=s.base+s.perKm*km;
+ base=Math.max(base,s.minFee);
+ const pack=+s.packaging||0, margin=base*(+s.marginPct||0)/100;
+ let sub=0;
+ if(s.subsidyType==="fixed")sub=+s.subsidyVal||0;
+ if(s.subsidyType==="pct")sub=(base+pack+margin)*(+s.subsidyVal||0)/100;
+ const free=s.freeOver>0&&orderTotal>=s.freeOver;
+ if(free)sub=base+pack+margin;
+ let total=Math.max(0,base+pack+margin-sub);
+ if(s.round5&&!free)total=Math.ceil(total/5)*5;
+ const h=new Date(at).getHours(), rush=(h>=7&&h<10)||(h>=18&&h<21);
+ const ride=km*s.minPerKm*(rush?1.3:1);
+ const eta=s.prepMin+s.courierMin+ride;
+ return {km,base,pack,margin,sub,free,total,zone,rush,etaMin:Math.round(eta),etaMax:Math.round(eta*1.25+5),validUntil:at+s.validMin*60000,carrierCost:base};
+}
+
+/* Estado simulado según tiempo transcurrido desde la solicitud */
+function simState(sh,now,speed){
+ if(sh.status==="canceled"||sh.status==="quoted")return {status:sh.status,p:0};
+ const t=(now-sh.requestedAt)/1000*speed;
+ const A=6,B=A+12,C=B+3,D=C+20;
+ if(t<A)return {status:"pending",p:t/A,ts:[sh.requestedAt]};
+ const at=x=>sh.requestedAt+x*1000/speed;
+ if(t<B)return {status:"pickup",p:(t-A)/(B-A),ts:[sh.requestedAt,at(A)]};
+ if(t<C)return {status:"pickup_complete",p:1,ts:[sh.requestedAt,at(A),at(B)]};
+ if(t<D)return {status:"dropoff",p:(t-C)/(D-C),ts:[sh.requestedAt,at(A),at(B)]};
+ return {status:"delivered",p:1,ts:[sh.requestedAt,at(A),at(B),at(D)]};
+}
+function courierPos(sh,st,origin){
+ const lerp=(a,b,p)=>({lat:a.lat+(b.lat-a.lat)*p,lng:a.lng+(b.lng-a.lng)*p});
+ const start={lat:origin.lat+0.018,lng:origin.lng-0.022};
+ if(st.status==="pickup")return lerp(start,origin,st.p);
+ if(st.status==="pickup_complete")return origin;
+ if(st.status==="dropoff")return lerp(origin,sh.dest,st.p);
+ if(st.status==="delivered")return sh.dest;
+ return null;
+}
+
+/* ---------- Mapa radial de zonas ---------- */
+function Radar({origin,dest,courier,settings,onPick,places,h=420}){
+ const ref=useRef(null);const [sz,setSz]=useState({w:600,h});
+ useEffect(()=>{const el=ref.current;if(!el)return;const ro=new ResizeObserver(()=>setSz({w:el.clientWidth,h:el.clientHeight}));ro.observe(el);return()=>ro.disconnect()},[]);
+ const f=settings.roadFactor, cos=Math.cos(rad(origin.lat));
+ const toKm=p=>({x:(p.lng-origin.lng)*111.32*cos,y:(p.lat-origin.lat)*110.57});
+ const dKm=dest?Math.hypot(toKm(dest).x,toKm(dest).y):0;
+ const R=Math.max(dKm*1.35,courier!==undefined?3.4:2.6);
+ const {w,h:H}=sz,cx=w/2,cy=H/2,sc=(Math.min(w,H)/2-26)/R;
+ const P=p=>{const k=toKm(p);return [cx+k.x*sc,cy-k.y*sc]};
+ const edges=settings.pricing==="zonas"?settings.zones.map(z=>z.to):[3,7,12,20,35];
+ const rings=edges.map(e=>e/f).filter(r=>r<=R*1.45);
+ const click=e=>{if(!onPick)return;const b=e.currentTarget.getBoundingClientRect();const x=(e.clientX-b.left-cx)/sc,y=-(e.clientY-b.top-cy)/sc;onPick({lat:origin.lat+y/110.57,lng:origin.lng+x/(111.32*cos)})};
+ const [ox,oy]=P(origin);const dp=dest?P(dest):null;const cp=courier?P(courier):null;
+ const mx=dp?(ox+dp[0])/2-(dp[1]-oy)*.18:0,my=dp?(oy+dp[1])/2+(dp[0]-ox)*.18:0;
+ return (<div className="fig" ref={ref} style={{minHeight:h}}>
+  <svg onClick={click} role="img" aria-label="Mapa de zonas de entrega alrededor del negocio">
+   <defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0" stopColor="var(--lime)" stopOpacity=".55"/><stop offset="1" stopColor="var(--lime)" stopOpacity="0"/></radialGradient></defs>
+   <circle cx={ox} cy={oy} r={Math.min(w,H)/2} fill="url(#g)"/>
+   {rings.map((r,i)=><g key={i}><circle cx={ox} cy={oy} r={r*sc} fill="none" stroke="var(--green2)" strokeOpacity=".35" strokeDasharray={i%2?"4 5":"none"}/>
+     {r*sc*.72<cx-30&&r*sc*.72<cy-20&&<text x={ox+r*sc*.72} y={oy+r*sc*.72+14} textAnchor="start" fontSize="12" fill="var(--mut)">{settings.pricing==="zonas"?`Zona ${i+1} · ${edges[i]} km`:`${edges[i]} km`}</text>}</g>)}
+   {places.map((p,i)=>{const [x,y]=P(p);return (x>4&&x<w-4&&y>4&&y<H-4)?<circle key={i} cx={x} cy={y} r="3" fill="var(--mut)" opacity=".55"><title>{p.n}</title></circle>:null})}
+   {dp&&<path d={`M${ox},${oy} Q${mx},${my} ${dp[0]},${dp[1]}`} fill="none" stroke="var(--coral)" strokeWidth="4" strokeLinecap="round" strokeDasharray="1 9"/>}
+   <g><circle cx={ox} cy={oy} r="13" fill="var(--green)" stroke="#fff" strokeWidth="3"/><rect x={ox-5} y={oy-5} width="10" height="10" rx="2" fill="var(--lime)"/>
+    <text x={ox} y={oy+30} textAnchor="middle" fontSize="13" fontWeight="600" fill="var(--ink)">Tu negocio</text></g>
+   {dp&&<g><path d={`M${dp[0]},${dp[1]} c-10,-14 -12,-18 -12,-24 a12,12 0 1 1 24,0 c0,6 -2,10 -12,24z`} fill="var(--coral)" stroke="#fff" strokeWidth="2.5"/><circle cx={dp[0]} cy={dp[1]-24} r="4.5" fill="#fff"/>
+    <text x={dp[0]} y={dp[1]-44} textAnchor="middle" fontSize="13" fontWeight="600" fill="var(--ink)">Destino</text></g>}
+   {cp&&<g><circle className="courier" cx={cp[0]} cy={cp[1]} r="9" fill="#111" stroke="var(--lime)" strokeWidth="3"/></g>}
+  </svg>
+  {onPick&&<div className="mut" style={{position:"absolute",left:12,bottom:8,fontSize:13}}>Toca el mapa para fijar un punto de entrega</div>}
+ </div>);
+}
+
+/* ---------- Vista: Cotizador ---------- */
+function QuoteView({s,onConfirm,toast}){
+ const [q,setQ]=useState("Providencia");const [dest,setDest]=useState({...PLACES[0],label:"Providencia, Guadalajara"});
+ const [open,setOpen]=useState(false);const [hi,setHi]=useState(0);
+ const [name,setName]=useState("Mariana López");const [phone,setPhone]=useState("33 1234 5678");
+ const [street,setStreet]=useState("Av. Pablo Neruda 2850, int. 4");const [order,setOrder]=useState(1450);const [manualKm,setManualKm]=useState("");
+ const [notes,setNotes]=useState("Tabla de parota 60 cm · frágil");const [at,setAt]=useState(Date.now());
+ const sugg=useMemo(()=>{const n=norm(q);return n.length<1?[]:PLACES.filter(p=>norm(p.n+" "+p.c).includes(n)).slice(0,7)},[q]);
+ const km=useMemo(()=>{if(manualKm!==""&&+manualKm>0)return +manualKm;return dest?Math.round(hav(s.origin,dest)*s.roadFactor*10)/10:0},[dest,manualKm,s]);
+ const r=useMemo(()=>dest?quote(s,km,+order||0,at):null,[s,km,order,at,dest]);
+ useEffect(()=>setAt(Date.now()),[dest,manualKm,s]);
+ const pick=p=>{setDest({...p,label:p.n+", "+p.c});setQ(p.n);setOpen(false);setManualKm("")};
+ const mapPick=pt=>{setDest({...pt,label:`Punto en mapa (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`});setQ("Punto en mapa");setManualKm("")};
+ const key=e=>{if(!open||!sugg.length)return;if(e.key==="ArrowDown"){e.preventDefault();setHi((hi+1)%sugg.length)}if(e.key==="ArrowUp"){e.preventDefault();setHi((hi-1+sugg.length)%sugg.length)}if(e.key==="Enter"){e.preventDefault();pick(sugg[hi])}if(e.key==="Escape")setOpen(false)};
+ const msg=r?`Hola ${name.split(" ")[0]||""}, te comparto la cotización de envío de ${s.business}:\n\n📍 Destino: ${street?street+", ":""}${dest.label}\n🚗 Distancia: ${r.km} km\n💲 Envío: ${r.free?"GRATIS":money(r.total)}\n⏱️ Entrega estimada: ${r.etaMin}–${r.etaMax} min después de confirmar\n\nCotización válida hasta las ${hhmm(r.validUntil)}. ¿Confirmamos tu envío?`:"";
+ const wa="https://wa.me/52"+phone.replace(/\D/g,"").slice(-10)+"?text="+encodeURIComponent(msg);
+ const copy=async()=>{try{await navigator.clipboard.writeText(msg);toast("Mensaje copiado")}catch(e){toast("No se pudo copiar; selecciónalo manualmente")}};
+ const confirm=()=>{if(!r)return;onConfirm({id:uid("env_"),created:Date.now(),name,phone,street,notes,order:+order||0,dest:{lat:dest.lat,lng:dest.lng,label:dest.label},q:r,status:"quoted"});};
+ const live=s.mode==="uber";
+ return (<div className="wrap grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] py-6">
+  <section className="grid gap-4 content-start order-2 lg:order-1">
+   <div className="card p-4 grid gap-3">
+    <h2 className="text-xl font-bold m-0">Destino</h2>
+    <div className="relative">
+     <label className="lbl" htmlFor="q">Colonia o zona</label>
+     <input id="q" className="inp" value={q} autoComplete="off" onChange={e=>{setQ(e.target.value);setOpen(true);setHi(0)}} onFocus={()=>setOpen(true)} onBlur={()=>setTimeout(()=>setOpen(false),150)} onKeyDown={key} placeholder="Ej. Chapalita, Tlaquepaque…" role="combobox" aria-expanded={open}/>
+     {open&&sugg.length>0&&<div className="sug" role="listbox">{sugg.map((p,i)=><button key={p.n} data-on={i===hi} onMouseDown={()=>pick(p)} role="option"><span>{p.n}<span className="mut">, {p.c}</span></span><span className="mut num">{(hav(s.origin,p)*s.roadFactor).toFixed(1)} km</span></button>)}</div>}
+    </div>
+    <div><label className="lbl" htmlFor="st">Calle, número y referencias</label><input id="st" className="inp" value={street} onChange={e=>setStreet(e.target.value)}/></div>
+    <div className="grid grid-cols-2 gap-3">
+     <div><label className="lbl" htmlFor="km">Distancia manual (km)</label><input id="km" className="inp num" inputMode="decimal" value={manualKm} placeholder={km?String(km):"auto"} onChange={e=>setManualKm(e.target.value.replace(/[^\d.]/g,""))}/></div>
+     <div><label className="lbl" htmlFor="ord">Monto del pedido</label><input id="ord" className="inp num" inputMode="numeric" value={order} onChange={e=>setOrder(e.target.value.replace(/\D/g,""))}/></div>
+    </div>
+   </div>
+   <div className="card p-4 grid gap-3">
+    <h2 className="text-xl font-bold m-0">Cliente</h2>
+    <div><label className="lbl" htmlFor="nm">Nombre</label><input id="nm" className="inp" value={name} onChange={e=>setName(e.target.value)}/></div>
+    <div><label className="lbl" htmlFor="ph">WhatsApp (10 dígitos)</label><input id="ph" className="inp num" inputMode="tel" value={phone} onChange={e=>setPhone(e.target.value)}/></div>
+    <div><label className="lbl" htmlFor="nt">Contenido / notas para el repartidor</label><input id="nt" className="inp" value={notes} onChange={e=>setNotes(e.target.value)}/></div>
+    <p className="mut text-[13px] m-0">Los datos precargados son de ejemplo.</p>
+   </div>
+  </section>
+  <section className="grid gap-4 content-start order-1 lg:order-2">
+   <Radar origin={s.origin} dest={dest} settings={s} onPick={mapPick} places={PLACES} h={380}/>
+   {r&&<div className="price p-5 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,300px)]">
+    <div>
+     <div className="flex flex-wrap gap-2 items-center mb-2"><span className="pill" style={{borderColor:"#ffffff44",color:"#cfe3dc"}}>{live?"Uber Direct · pendiente de backend, se usa el simulador":"Simulador local"}</span>{r.rush&&<span className="pill" style={{borderColor:"var(--coral)",color:"var(--coral)"}}>Hora pico +30% tiempo</span>}</div>
+     <div style={{color:"#cfe3dc"}} className="text-[15px]">Envío a {dest.label}</div>
+     <div className="big disp num">{r.free?"Gratis":money(r.total).replace(" MXN","")}<span className="text-xl font-semibold" style={{color:"#cfe3dc"}}> MXN</span></div>
+     <div className="text-lg font-semibold">Llega en {r.etaMin}–{r.etaMax} min · <span className="num">{r.km} km</span></div>
+     <div className="text-[14px] mt-1" style={{color:"#cfe3dc"}}>Cotización válida hasta las {hhmm(r.validUntil)}</div>
+     <div className="flex flex-wrap gap-2 mt-4">
+      <button className="btn btn-c" onClick={confirm}>Confirmar envío</button>
+      <a className="btn btn-wa" href={wa} target="_blank" rel="noopener">Enviar por WhatsApp</a>
+      <button className="btn" onClick={copy}>Copiar mensaje</button>
+     </div>
+    </div>
+    <div className="text-[15px]">
+     <div className="row"><span>{s.pricing==="zonas"?`Tarifa zona ${r.zone}`:`Base ${money(s.base)} + ${r.km} km × $${s.perKm}`}</span><span className="num">{money(r.base)}</span></div>
+     {r.pack>0&&<div className="row"><span>Empaque</span><span className="num">{money(r.pack)}</span></div>}
+     {r.margin>0&&<div className="row"><span>Margen {s.marginPct}%</span><span className="num">{money(r.margin)}</span></div>}
+     {r.sub>0&&<div className="row"><span>{r.free?`Envío gratis (pedido ≥ ${money(s.freeOver)})`:"Subsidio del negocio"}</span><span className="num">−{money(r.sub)}</span></div>}
+     <div className="row font-bold" style={{borderBottom:0}}><span>Cobro al cliente</span><span className="num">{money(r.total)}</span></div>
+     <div className="row" style={{borderBottom:0,color:"#cfe3dc"}}><span>Costo estimado del repartidor</span><span className="num">{money(r.carrierCost)}</span></div>
+    </div>
+   </div>}
+  </section>
+ </div>);
+}
+
+/* ---------- Vista: Envíos (administración) ---------- */
+function ShipView({s,list,now,update,remove,openTrack,toast}){
+ const [f,setF]=useState("activos");
+ const rows=list.map(x=>({...x,st:simState(x,now,s.demoSpeed)})).filter(x=>f==="todos"||(f==="activos"?!["delivered","canceled"].includes(x.st.status):["delivered","canceled"].includes(x.st.status))).sort((a,b)=>b.created-a.created);
+ const request=x=>{const c=COURIERS[Math.floor(Math.random()*COURIERS.length)];update(x.id,{status:"live",requestedAt:Date.now(),uberId:"del_"+Math.random().toString(36).slice(2,14),courier:c,trackToken:Math.random().toString(36).slice(2,10)});toast("Repartidor solicitado (simulación)")};
+ const counts=list.reduce((a,x)=>{const k=simState(x,now,s.demoSpeed).status;a[k]=(a[k]||0)+1;return a},{});
+ return (<div className="wrap py-6 grid gap-4">
+  <div className="flex flex-wrap items-end justify-between gap-3">
+   <div><h2 className="text-[32px] font-bold m-0">Envíos</h2><p className="mut m-0">{(counts.quoted||0)} por despachar · {(counts.pending||0)+(counts.pickup||0)+(counts.pickup_complete||0)+(counts.dropoff||0)} en curso · {counts.delivered||0} entregados</p></div>
+   <div className="flex gap-1 flex-wrap" role="tablist">{["activos","cerrados","todos"].map(k=><button key={k} className={"btn "+(f===k?"btn-p":"")} onClick={()=>setF(k)}>{k[0].toUpperCase()+k.slice(1)}</button>)}</div>
+  </div>
+  {rows.length===0&&<div className="card p-8 text-center mut">No hay envíos en esta vista. Confirma una cotización en la pestaña Cotizar.</div>}
+  {rows.map(x=>{const st=ST[x.st.status];const idx=FLOW.indexOf(x.st.status==="pickup_complete"?"pickup":x.st.status);const active=!["quoted","delivered","canceled"].includes(x.st.status);
+   return (<article key={x.id} className="card p-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] items-start">
+    <div className="grid gap-1">
+     <div className="flex flex-wrap items-center gap-2"><span className="pill" style={{background:st.b,color:st.c,borderColor:"transparent"}}>{st.t}</span><span className="mut text-[13px] num">{x.id} · {hhmm(x.created)}</span>{x.sample&&<span className="mut text-[13px]">ejemplo</span>}</div>
+     <div className="text-lg font-semibold">{x.name} <span className="mut font-normal">· {x.phone}</span></div>
+     <div>{x.street?x.street+", ":""}{x.dest.label}</div>
+     <div className="mut text-[15px]"><span className="num">{x.q.km} km</span> · cobro <span className="num">{money(x.q.total)}</span> · costo repartidor <span className="num">{money(x.q.carrierCost)}</span>{x.notes?" · "+x.notes:""}</div>
+     {x.courier&&<div className="text-[15px]">Repartidor: <b>{x.courier[0]}</b> · {x.courier[1]}</div>}
+     {x.st.status!=="quoted"&&x.st.status!=="canceled"&&<div className="steps mt-2" aria-label="Progreso">{FLOW.map((k,i)=><div key={k} className={"step "+(i<=idx?"on":"")} title={ST[k].t}/>)}</div>}
+    </div>
+    <div className="flex flex-wrap gap-2 md:justify-end md:max-w-[340px]">
+     {x.st.status==="quoted"&&<button className="btn btn-p" onClick={()=>request(x)}>Pedir repartidor Uber ahora</button>}
+     {x.uberId&&<button className="btn" onClick={()=>openTrack(x.id)}>Ver rastreo</button>}
+     {x.uberId&&x.st.status!=="canceled"&&<a className="btn btn-wa" target="_blank" rel="noopener" href={"https://wa.me/52"+x.phone.replace(/\D/g,"").slice(-10)+"?text="+encodeURIComponent(`Hola ${x.name.split(" ")[0]}, tu pedido de ${s.business} ya va en camino 🚚\nRepartidor: ${x.courier[0]} (${x.courier[1]})\n${s.mode==="uber"?"Sigue tu entrega en vivo: (enlace de Uber)":"Te avisamos al llegar."}`)}>Avisar al cliente</a>}
+     {(x.st.status==="quoted"||x.st.status==="pending")&&<button className="btn" onClick={()=>{update(x.id,{status:"canceled"});toast("Envío cancelado")}}>Cancelar</button>}
+     {["delivered","canceled"].includes(x.st.status)&&<button className="btn" onClick={()=>remove(x.id)}>Archivar</button>}
+    </div>
+   </article>)})}
+ </div>);
+}
+
+function TrackModal({s,sh,now,close}){
+ const st=simState(sh,now,s.demoSpeed);const cp=courierPos(sh,st,s.origin);
+ const steps=[["pending","Buscando repartidor"],["pickup","En camino a recolectar"],["dropoff","En ruta"],["delivered","Entregado"]];
+ const cur=FLOW.indexOf(st.status==="pickup_complete"?"pickup":st.status);
+ const url=`(simulado) seguimiento ${sh.trackToken}`;
+ useEffect(()=>{const k=e=>e.key==="Escape"&&close();addEventListener("keydown",k);return()=>removeEventListener("keydown",k)},[]);
+ return (<div className="scrim" onClick={e=>e.target===e.currentTarget&&close()}><div className="modal p-5 grid gap-4" role="dialog" aria-modal="true" aria-label="Rastreo del envío">
+  <div className="flex justify-between items-start gap-3"><div><h2 className="text-2xl font-bold m-0">{ST[st.status].t}</h2><div className="mut text-[15px]">{sh.name} · {sh.dest.label}</div></div><button className="btn" onClick={close} aria-label="Cerrar">Cerrar</button></div>
+  <Radar origin={s.origin} dest={sh.dest} courier={cp} settings={s} places={[]} h={320}/>
+  <ol className="grid gap-2 m-0 p-0 list-none">{steps.map(([k,t],i)=><li key={k} className="flex justify-between gap-3 py-1" style={{borderBottom:"1px solid var(--line)",color:i<=cur?"var(--ink)":"var(--mut)",fontWeight:i===cur?700:400}}><span>{i<=cur?"●":"○"} {t}</span><span className="num">{st.ts&&st.ts[i]?hhmm(st.ts[i]):"—"}</span></li>)}</ol>
+  <div className="card p-3 text-[14px] grid gap-1"><div><b>delivery_id:</b> <code style={{overflowWrap:"anywhere"}}>{sh.uberId}</code></div><div><b>tracking_url:</b> <code style={{overflowWrap:"anywhere"}}>{url}</code></div><div className="mut">Con Uber Direct conectado, este enlace es el que devuelve la API y lo puedes reenviar al cliente.</div></div>
+ </div></div>);
+}
+
+/* ---------- Vista: Configuración ---------- */
+function SettingsView({s,set,reset,toast}){
+ const [secret,setSecret]=useState("");const [test,setTest]=useState("");
+ const u=(k,v)=>set({...s,[k]:v});const n=(k)=>e=>u(k,e.target.value===""?"":+e.target.value);
+ const uo=(k,v)=>set({...s,origin:{...s.origin,[k]:v}});const uu=(k,v)=>set({...s,uber:{...s.uber,[k]:v}});
+ const sample=quote(s,6,0,new Date().setHours(13));
+ const F=({id,label,children})=><div><label className="lbl" htmlFor={id}>{label}</label>{children}</div>;
+ const runTest=()=>{const miss=[!s.uber.clientId&&"Client ID",!secret&&"Client Secret",!s.uber.customerId&&"Customer ID"].filter(Boolean);
+  setTest(miss.length?`Faltan: ${miss.join(", ")}.`:s.uber.backend?`Listo para Fase 2: el servidor en ${s.uber.backend} pedirá el token OAuth (grant_type=client_credentials, scope=eats.deliveries) y luego llamará a /v1/customers/${s.uber.customerId}/delivery_quotes.`:"Credenciales completas. Falta el backend (Fase 2): este navegador no debe llamar a Uber con tu Client Secret, por eso aún se cotiza con el simulador.")};
+ return (<div className="wrap py-6 grid gap-5 lg:grid-cols-2">
+  <section className="card p-4 grid gap-3 content-start">
+   <h2 className="text-xl font-bold m-0">Negocio y punto de recolección</h2>
+   <div><label className="lbl" htmlFor="bz">Nombre del negocio</label><input id="bz" className="inp" value={s.business} onChange={e=>u("business",e.target.value)}/></div>
+   <div><label className="lbl" htmlFor="ol">Dirección de recolección</label><input id="ol" className="inp" value={s.origin.label} onChange={e=>uo("label",e.target.value)}/></div>
+   <div className="grid grid-cols-2 gap-3">
+    <div><label className="lbl" htmlFor="la">Latitud</label><input id="la" className="inp num" value={s.origin.lat} onChange={e=>uo("lat",+e.target.value||0)}/></div>
+    <div><label className="lbl" htmlFor="lo">Longitud</label><input id="lo" className="inp num" value={s.origin.lng} onChange={e=>uo("lng",+e.target.value||0)}/></div>
+   </div>
+   <p className="mut text-[13px] m-0">En Google Maps: clic derecho sobre tu negocio y copia las coordenadas. La ubicación actual es de ejemplo.</p>
+   <h2 className="text-xl font-bold m-0 mt-3">Uber Direct</h2>
+   <div className="flex gap-2 flex-wrap">{[["sim","Simulador local"],["uber","Uber Direct API"]].map(([k,t])=><button key={k} className={"btn "+(s.mode===k?"btn-p":"")} onClick={()=>u("mode",k)} aria-pressed={s.mode===k}>{t}</button>)}</div>
+   <div><label className="lbl" htmlFor="ci">Client ID</label><input id="ci" className="inp" value={s.uber.clientId} onChange={e=>uu("clientId",e.target.value.trim())} autoComplete="off"/></div>
+   <div><label className="lbl" htmlFor="cs">Client Secret (no se guarda en este navegador)</label><input id="cs" type="password" className="inp" value={secret} onChange={e=>setSecret(e.target.value)} autoComplete="off"/></div>
+   <div><label className="lbl" htmlFor="cu">Customer ID</label><input id="cu" className="inp" value={s.uber.customerId} onChange={e=>uu("customerId",e.target.value.trim())} autoComplete="off"/></div>
+   <div className="grid grid-cols-2 gap-3">
+    <div><label className="lbl" htmlFor="en">Entorno</label><select id="en" className="inp" value={s.uber.env} onChange={e=>uu("env",e.target.value)}><option value="sandbox">Pruebas (sandbox)</option><option value="production">Producción</option></select></div>
+    <div><label className="lbl" htmlFor="be">URL del backend</label><input id="be" className="inp" value={s.uber.backend} placeholder="Fase 2" onChange={e=>uu("backend",e.target.value.trim())}/></div>
+   </div>
+   <div className="flex gap-2 flex-wrap"><button className="btn btn-p" onClick={runTest}>Verificar configuración</button></div>
+   {test&&<div className="card p-3 text-[15px]" style={{background:"var(--bg)"}}>{test}</div>}
+  </section>
+  <section className="card p-4 grid gap-3 content-start">
+   <h2 className="text-xl font-bold m-0">Reglas de tarifa (simulador)</h2>
+   <div className="flex gap-2 flex-wrap">{[["km","Base + por km"],["zonas","Por zonas"]].map(([k,t])=><button key={k} className={"btn "+(s.pricing===k?"btn-p":"")} onClick={()=>u("pricing",k)} aria-pressed={s.pricing===k}>{t}</button>)}</div>
+   <div className="grid grid-cols-3 gap-3">
+    <div><label className="lbl" htmlFor="b1">Tarifa base</label><input id="b1" className="inp num" inputMode="decimal" value={s.base} onChange={n("base")}/></div>
+    <div><label className="lbl" htmlFor="b2">Por km</label><input id="b2" className="inp num" inputMode="decimal" value={s.perKm} onChange={n("perKm")}/></div>
+    <div><label className="lbl" htmlFor="b3">Mínimo</label><input id="b3" className="inp num" inputMode="decimal" value={s.minFee} onChange={n("minFee")}/></div>
+   </div>
+   {s.pricing==="zonas"&&<div className="grid gap-2">{s.zones.map((z,i)=><div key={i} className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-2 items-center"><b className="w-16">Zona {i+1}</b>
+     <input className="inp num" aria-label={`Hasta km zona ${i+1}`} value={z.to} onChange={e=>{const zs=s.zones.slice();zs[i]={...z,to:+e.target.value||0};u("zones",zs)}}/>
+     <input className="inp num" aria-label={`Precio zona ${i+1}`} value={z.price} onChange={e=>{const zs=s.zones.slice();zs[i]={...z,price:+e.target.value||0};u("zones",zs)}}/></div>)}
+     <p className="mut text-[13px] m-0">Columnas: hasta km · precio. Más allá de la última zona se suma el costo por km.</p></div>}
+   <div className="grid grid-cols-2 gap-3">
+    <div><label className="lbl" htmlFor="pk">Empaque (fijo)</label><input id="pk" className="inp num" inputMode="decimal" value={s.packaging} onChange={n("packaging")}/></div>
+    <div><label className="lbl" htmlFor="mg">Margen %</label><input id="mg" className="inp num" inputMode="decimal" value={s.marginPct} onChange={n("marginPct")}/></div>
+    <div><label className="lbl" htmlFor="sb">Subsidio</label><select id="sb" className="inp" value={s.subsidyType} onChange={e=>u("subsidyType",e.target.value)}><option value="none">Sin subsidio</option><option value="fixed">Monto fijo</option><option value="pct">Porcentaje</option></select></div>
+    <div><label className="lbl" htmlFor="sv">Valor subsidio</label><input id="sv" className="inp num" inputMode="decimal" value={s.subsidyVal} disabled={s.subsidyType==="none"} onChange={n("subsidyVal")}/></div>
+    <div><label className="lbl" htmlFor="fo">Envío gratis desde</label><input id="fo" className="inp num" inputMode="decimal" value={s.freeOver} onChange={n("freeOver")} placeholder="0 = nunca"/></div>
+    <div><label className="lbl" htmlFor="rf">Factor de ruta</label><input id="rf" className="inp num" inputMode="decimal" value={s.roadFactor} onChange={n("roadFactor")}/></div>
+    <div><label className="lbl" htmlFor="pm">Preparación (min)</label><input id="pm" className="inp num" value={s.prepMin} onChange={n("prepMin")}/></div>
+    <div><label className="lbl" htmlFor="mk">Minutos por km</label><input id="mk" className="inp num" inputMode="decimal" value={s.minPerKm} onChange={n("minPerKm")}/></div>
+    <div><label className="lbl" htmlFor="vm">Vigencia cotización (min)</label><input id="vm" className="inp num" value={s.validMin} onChange={n("validMin")}/></div>
+    <div><label className="lbl" htmlFor="ds">Velocidad de la demo</label><select id="ds" className="inp" value={s.demoSpeed} onChange={e=>u("demoSpeed",+e.target.value)}><option value="0.5">Lenta</option><option value="1">Normal</option><option value="3">Rápida</option></select></div>
+   </div>
+   <label className="flex items-center gap-2 min-h-[44px]"><input type="checkbox" checked={s.round5} onChange={e=>u("round5",e.target.checked)} style={{width:20,height:20}}/> Redondear hacia arriba a múltiplos de $5</label>
+   <div className="card p-3 text-[15px]" style={{background:"var(--bg)"}}>Prueba: un envío de 6 km a mediodía cuesta <b className="num">{money(sample.total)}</b> al cliente y llega en {sample.etaMin}–{sample.etaMax} min.</div>
+   <div><button className="btn" onClick={()=>{reset();toast("Configuración restablecida")}}>Restablecer valores</button></div>
+  </section>
+ </div>);
+}
+
+/* ---------- App ---------- */
+function seed(){const t=Date.now();const mk=(i,p,name,phone,mins,extra)=>{const q=quote(DEFAULTS,Math.round(hav(DEFAULTS.origin,p)*DEFAULTS.roadFactor*10)/10,900,t);return {id:"env_ej"+i,sample:true,created:t-mins*60000,name,phone,street:"",notes:"Juego de tablas de parota",order:900,dest:{lat:p.lat,lng:p.lng,label:p.n+", "+p.c},q,status:"quoted",...extra}};
+ return [mk(1,PLACES[3],"Roberto Díaz","33 2211 4455",12,{}),mk(2,PLACES[9],"Sofía Ramírez","33 9988 1122",95,{status:"live",requestedAt:t-3600000,uberId:"del_ejemplo01",courier:COURIERS[0],trackToken:"ej01"})]}
+
+function App(){
+ const [s,setS]=useState(()=>({...DEFAULTS,...load("env.settings",{}),uber:{...DEFAULTS.uber,...(load("env.settings",{}).uber||{})}}));
+ const [list,setList]=useState(()=>load("env.list",null)||seed());
+ const tabs=[["cotizar","Cotizar"],["envios","Envíos"],["ajustes","Configuración"]];
+ const fromHash=()=>{const h=location.hash.slice(1);return tabs.some(t=>t[0]===h)?h:"cotizar"};
+ const [tab,setTab]=useState(fromHash);const [now,setNow]=useState(Date.now());const [track,setTrack]=useState(null);const [msg,setMsg]=useState("");
+ useEffect(()=>{const f=()=>setTab(fromHash());addEventListener("hashchange",f);return()=>removeEventListener("hashchange",f)},[]);
+ useEffect(()=>{const i=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(i)},[]);
+ useEffect(()=>save("env.settings",s),[s]);useEffect(()=>save("env.list",list),[list]);
+ const toast=useCallback(m=>{setMsg(m);clearTimeout(window.__tt);window.__tt=setTimeout(()=>setMsg(""),2600)},[]);
+ const go=k=>{setTab(k);try{history.replaceState(null,"","#"+k)}catch(e){location.hash=k}};
+ const active=list.filter(x=>{const k=simState(x,now,s.demoSpeed).status;return !["delivered","canceled"].includes(k)}).length;
+ const sh=track&&list.find(x=>x.id===track);
+ return (<>
+  <header className="top band">
+   <div className={"wrap flex flex-wrap items-end justify-between gap-3 "+(EMBED?"pt-3":"pt-6")}>
+    <div>{!EMBED&&<h1 className="text-[32px] sm:text-[40px] font-extrabold m-0">Envíos {s.business}</h1>}<p className="m-0 mt-1" style={{color:"#cfe3dc"}}>Recolección: {s.origin.label}</p></div>
+    <span className="pill" style={{borderColor:"#ffffff44",color:s.mode==="uber"?"var(--lime)":"#cfe3dc"}}>{s.mode==="uber"?`Uber Direct · ${s.uber.env==="production"?"producción":"sandbox"}`:"Modo simulador"}</span>
+   </div>
+   <nav className="wrap flex gap-1 mt-4 overflow-x-auto" role="tablist">{tabs.map(([k,t])=><button key={k} className="tab" role="tab" aria-selected={tab===k} onClick={()=>go(k)}>{t}{k==="envios"&&active>0?` · ${active}`:""}</button>)}</nav>
+  </header>
+  <main className="band">
+   {tab==="cotizar"&&<QuoteView s={s} toast={toast} onConfirm={x=>{setList(l=>[x,...l]);toast("Envío confirmado · ve a Envíos para pedir repartidor");}}/>}
+   {tab==="envios"&&<ShipView s={s} list={list} now={now} toast={toast} openTrack={setTrack} update={(id,p)=>setList(l=>l.map(x=>x.id===id?{...x,...p}:x))} remove={id=>setList(l=>l.filter(x=>x.id!==id))}/>}
+   {tab==="ajustes"&&<SettingsView s={s} set={setS} reset={()=>setS(DEFAULTS)} toast={toast}/>}
+  </main>
+  <footer className="band py-6 mut text-[13px]"><div className="wrap">Prototipo Fase 1 · tarifas, colonias y rastreo simulados en el navegador. Los datos se guardan solo en este dispositivo.</div></footer>
+  {sh&&<TrackModal s={s} sh={sh} now={now} close={()=>setTrack(null)}/>}
+  {msg&&<div className="toast" role="status">{msg}</div>}
+ </>);
+}
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+}
+</script>
+</body>
+</html>

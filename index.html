@@ -669,6 +669,7 @@ const NAV = [
   { id:'inventario', label:'Inventario', icon:'warehouse', group:'Comercial' },
   { id:'pos', label:'Punto de venta', icon:'scan-barcode', group:'Comercial' },
   { id:'tienda', label:'Tienda y página web', icon:'globe', group:'Comercial' },
+  { id:'envios', label:'Envíos', icon:'truck', group:'Comercial' },
   { id:'citas', label:'Citas y reservas', icon:'calendar-clock', group:'Comercial' },
   { id:'legal', label:'Legal', icon:'scale', group:'Operación' },
   { id:'bitacora', label:'Bitácora por área', icon:'notebook-pen', group:'Operación' },
@@ -2398,6 +2399,16 @@ function disTargets() {
   const hs = list('hjPedidos').filter(p => !hjDone(p)).sort((a, b) => String(b.creado || '').localeCompare(String(a.creado || '')));
   return { ps, hs };
 }
+/* ---- Envíos: cotizador tipo Uber Direct (envios.html, mismo origen) ---- */
+PAGES.envios = () => {
+  let n = { cot:0, curso:0 };
+  try { (JSON.parse(localStorage.getItem('env.list') || '[]') || []).forEach(x => { if (x.status === 'quoted') n.cot++; else if (x.status === 'live') n.curso++; }); } catch (e) {}
+  return `<div class="space-y-4">
+    <div class="flex items-end justify-between gap-3 flex-wrap"><div><div class="text-[11px] font-bold tracking-widest text-brand-600">LOGÍSTICA</div><h1 class="text-2xl font-extrabold">Envíos</h1><p class="text-sm text-slate-500">Cotiza por distancia o zonas, manda la cotización por WhatsApp, pide repartidor y da seguimiento. ${n.cot} por despachar · ${n.curso} solicitados.</p></div>
+      <div class="flex gap-2 flex-wrap"><a class="btn" href="envios.html" target="_blank" rel="noopener">${ic('external-link')}Pestaña nueva</a></div></div>
+  </div>
+  <div id="keepFrameWrap" data-key="envios" class="mt-4 card !p-0 overflow-hidden"><iframe id="enviosFrame" src="envios.html" title="Cotizador de envíos" class="w-full block" style="height:max(1100px,calc(100vh - 120px));border:0"></iframe></div>`;
+};
 PAGES.diseno = () => {
   const t = disTool(ui.disTool);
   if (!t) {
