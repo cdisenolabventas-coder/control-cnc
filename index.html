@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.9.1';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -1133,7 +1133,7 @@ PAGES.ajustes = () => {
     <section class="card">
       <div class="font-bold text-lg flex items-center gap-2 mb-3">${ic('building-2', 'w-5 h-5')}Empresa y parámetros</div>
       <div class="grid sm:grid-cols-2 gap-3 text-sm">${[['Empresa', db.settings.empresa], ['Usuario', db.settings.usuario], ['IVA', num(db.settings.iva) + '%'], ['Margen objetivo', num(db.settings.margen) + '%'], ['WhatsApp del negocio', db.settings.whatsapp || '—']].map(([l, v]) => `<div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">${l}</div><div class="font-semibold">${esc(v)}</div></div>`).join('')}</div>
-      <div class="flex gap-2 mt-3 flex-wrap"><button class="btn btn-sm" data-act="edit-empresa">${ic('pencil')}Editar</button><button class="btn btn-sm" data-act="edit-tarifas">${ic('gauge')}Tarifas de máquina</button><button class="btn btn-sm" data-act="edit-papeleria">${ic('stamp')}Papelería y membrete</button><button class="btn btn-sm" data-act="pap-preview">${ic('eye')}Ver membrete</button></div>
+      <div class="flex gap-2 mt-3 flex-wrap"><button class="btn btn-sm" data-act="edit-empresa">${ic('pencil')}Editar</button><button class="btn btn-sm" data-act="edit-tarifas">${ic('gauge')}Tarifas de máquina</button><button class="btn btn-sm" data-act="edit-papeleria">${ic('stamp')}Papelería y membrete</button><button class="btn btn-sm" data-act="firma-config">${ic('signature')}Firma del responsable</button><button class="btn btn-sm" data-act="pap-preview">${ic('eye')}Ver membrete</button></div>
     </section>
     <section class="card">
       <div class="font-bold text-lg flex items-center gap-2 mb-3">${ic('smartphone', 'w-5 h-5')}Instalar como app</div>
@@ -3007,6 +3007,14 @@ function brDatos() {
   const s = db.settings, p = s.papeleria || {};
   return { empresa: s.empresa || 'CNC Manufacturing MX', razon: p.razon || '', rfc: p.rfc || '', tel: p.tel || s.whatsapp || '+52 33 3157 3952', web: p.web || 'cncmanufacturingmx.com', ig: p.ig || '@cncmanufacturingmx', email: p.email || '', dir: p.dir || 'Libertad 1597, Col. Agua Blanca Sur, C.P. 45235, Zapopan, Jal.', lema: p.lema || 'Hecho en México · Desde 2014', gracias: p.gracias || 'Gracias por confiar en el taller.' };
 }
+/* Firma del responsable del taller (se guarda en Ajustes → sincroniza con Drive; no va en el código público) */
+function brFirmaCfg() { const f = (db.settings.firma || {}); return { img: f.img || '', nombre: f.nombre || 'Juan Carlos Camacho Aceves', cargo: f.cargo || 'Responsable de taller', auto: f.auto !== false, legal: f.legal !== false }; }
+function brFirma(rol, opts = {}) {
+  const F = brFirmaCfg(); const D = brDatos();
+  if (F.img && F.auto && !(opts.legal && !F.legal)) return `<img class="fimg" src="${F.img}" alt="Firma"><b>${esc(F.nombre)}</b><br><span class="nota">${esc(rol)}${F.cargo ? ' · ' + esc(F.cargo) : ''}</span>`;
+  return `${esc(rol)} · ${esc(D.empresa)}<br><span class="nota">${opts.sinNota ? '' : 'Nombre, firma y fecha'}</span>`;
+}
+const brFirmaSola = (rol, opts) => `<div class="firmas una"><div>${brFirma(rol, opts)}</div></div>`;
 const BR_FONTS = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">`;
 const BR_CSS = `
   @page{size:letter;margin:16mm 18mm 18mm}
@@ -3040,7 +3048,8 @@ const BR_CSS = `
   .tot-pill{display:inline-flex;align-items:center;gap:7px;background:${BR.hueso};border-radius:999px;padding:1.6mm 4mm;font-weight:700}
   .nota{font-size:9pt;color:${BR.nogal700};white-space:pre-line}
   .frase{font:500 13pt/1.4 'Barlow Semi Condensed','Arial Narrow',Arial,sans-serif;color:${BR.nogal700};margin:6mm 0 0}
-  .firmas{display:flex;gap:14mm;margin-top:18mm} .firmas div{flex:1;border-top:1px solid ${BR.nogal};padding-top:2mm;text-align:center;font-size:9pt}
+  .firmas{display:flex;gap:14mm;margin-top:22mm;break-inside:avoid} .firmas>div{flex:1;position:relative;border-top:1px solid ${BR.nogal};padding-top:2mm;text-align:center;font-size:9pt} .firmas.una{justify-content:flex-end} .firmas.una>div{flex:0 0 78mm}
+  .fimg{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);height:19mm;max-width:96%;object-fit:contain;margin-bottom:-5mm;pointer-events:none}
   .legal{font:400 10.5pt/1.6 'DM Sans',sans-serif;white-space:pre-wrap}
   .legal .h{display:block;font:600 11.5pt/1.4 'Barlow Semi Condensed','Arial Narrow',Arial,sans-serif;margin:4mm 0 1mm}
   .pie{margin-top:auto;padding-top:8mm;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:7.8pt;color:${BR.nogal500}}
@@ -3087,7 +3096,7 @@ function cotPrint(id) {
     <tr class="total"><td colspan="4" class="r"><b>Total</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${money2(t.total)}</span></td></tr></tbody></table>
     ${c.condiciones ? `<h2>Condiciones</h2><div class="nota">${esc(c.condiciones)}</div>` : ''}
     <p class="frase">${esc(D.gracias)}</p>
-    <div class="nota" style="margin-top:2mm">Para aprobar, responde por WhatsApp al ${esc(D.tel)} con el folio ${esc(c.folio || '')}.</div>`;
+    <div class="nota" style="margin-top:2mm">Para aprobar, responde por WhatsApp al ${esc(D.tel)} con el folio ${esc(c.folio || '')}.</div>${brFirmaSola('Atentamente')}`;
   brOpen(brDoc({ title: `${c.folio || 'Cotización'} · ${D.empresa}`, kicker: 'Cotización', h1: c.concepto ? String(c.concepto).slice(0, 70) : 'Cotización', folio: [c.folio || 's/folio', `Fecha: ${fmtDate(c.fecha)}`, `Vigente hasta: ${fmtDate(c.vigencia)}`], body, dot: false }));
 }
 /* ---- Hebillas JA: recibo de entrega ---- */
@@ -3098,7 +3107,7 @@ function hjRecibo(id, n) {
   const rows = [['Pedido', `<b>${esc(p.titulo)}</b>${p.lugar ? ' · ' + esc(p.lugar) : ''}`], ['Tipo', esc(hjTipoLabel(p.tipo))], ['Cantidad entregada', `<b>${num(e.cant)}</b> unidades`], ['Acumulado entregado', `${prev} de ${num(p.cantidad)} · saldo pendiente ${Math.max(0, num(p.cantidad) - prev)}`], ['Recibe', esc(e.recibe || '')], ['Conformidad', esc(e.conf || '')], ...(e.obs ? [['Observaciones', esc(e.obs)]] : [])];
   const body = `<div class="panel"><div class="lbl">Cliente</div><div class="val">Hebillas JA</div></div>
     <table class="t"><thead><tr><th style="width:32%">Concepto</th><th>Detalle</th></tr></thead><tbody>${rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</tbody></table>
-    <div class="firmas"><div>Entrega · ${esc(D.empresa)}</div><div>Recibe · ${esc(e.recibe || '')}</div></div>`;
+    <div class="firmas"><div>${brFirma('Entrega')}</div><div>Recibe · ${esc(e.recibe || '')}</div></div>`;
   brOpen(brDoc({ title: `Recibo ${p.folio}-E${e.n}`, kicker: 'Recibo de entrega', h1: `Entrega ${e.n} · ${p.titulo}`.slice(0, 80), folio: [`${p.folio}-E${e.n}`, `Fecha: ${fmtDate(e.fecha)}`], body }));
 }
 /* ---- Hebillas JA: informe de producción ---- */
@@ -3111,7 +3120,7 @@ function hjInformePrint(numInf) {
     <tr class="sum"><td colspan="3" class="r">Piezas reales / equivalencias del informe</td><td class="r num"><b>${i.pz}</b></td><td class="r num"><b>${hjFmtEq(i.eq)}</b></td><td></td></tr>
     <tr class="sum"><td colspan="4" class="r">Saldo del informe anterior</td><td class="r num">${hjFmtEq(i.saldo)}</td><td></td></tr>
     <tr class="total"><td colspan="4" class="r"><b>Total con saldo</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${hjFmtEq(i.total)}</span></td><td></td></tr>
-    <tr class="sum"><td colspan="4" class="r">Excedente para el siguiente informe</td><td class="r num">${hjFmtEq(i.exc)}</td><td></td></tr></tbody></table>`;
+    <tr class="sum"><td colspan="4" class="r">Excedente para el siguiente informe</td><td class="r num">${hjFmtEq(i.exc)}</td><td></td></tr></tbody></table>${brFirmaSola('Elaboró')}`;
   brOpen(brDoc({ title: `Informe ${nn} Hebillas JA`, kicker: 'Informe de producción', h1: `Hebillas JA · informe ${nn}`, folio: [`INF-${nn}`, `Emitido: ${fmtDate(today())}`], body, dot: false }));
 }
 /* ---- Documentos legales ---- */
@@ -3119,7 +3128,7 @@ function brLegalBody(txt) {
   return `<div class="legal">${String(txt || '').split('\n').map(l => { const s = l.trim(); const isH = s.length >= 5 && s.length <= 110 && !/\[/.test(s) && s === s.toUpperCase() && /[A-ZÁÉÍÓÚÑ]{3}/.test(s); return isH ? `<span class="h">${esc(s)}</span>` : esc(l); }).join('\n')}</div>`;
 }
 function legalHtml(d, opts = {}) {
-  return brDoc({ title: d.titulo, kicker: `${d.categoria} · v${d.version || '1.0'} · ${d.estado}`, h1: d.titulo, folio: [], body: brLegalBody(d.contenido), autoPrint: opts.autoPrint !== false });
+  return brDoc({ title: d.titulo, kicker: `${d.categoria} · v${d.version || '1.0'} · ${d.estado}`, h1: d.titulo, folio: [], body: brLegalBody(d.contenido) + (opts.firma === false ? '' : brFirmaSola('Por ' + brDatos().empresa, { legal: true })), autoPrint: opts.autoPrint !== false });
 }
 /* Word: misma hoja membretada con el logo como imagen (Word no dibuja SVG en línea) */
 function brLogoPng(w = 420) {
@@ -3151,8 +3160,9 @@ function openPapeleriaForm() {
     onSave: v => { updateSettings({ papeleria: v }); closeModal(); toast('Papelería actualizada', 'ok'); } });
 }
 function brPreview() {
-  const body = `<div class="panel grid2"><div><div class="lbl">Cliente</div><div class="val">Cliente de ejemplo</div></div><div><div class="lbl">Proyecto</div><div class="val">Estuche de madera con grabado láser</div></div></div>
+  let body = `<div class="panel grid2"><div><div class="lbl">Cliente</div><div class="val">Cliente de ejemplo</div></div><div><div class="lbl">Proyecto</div><div class="val">Estuche de madera con grabado láser</div></div></div>
     <table class="t"><thead><tr><th>#</th><th>Descripción</th><th class="r">Cant.</th><th class="r">P. unitario</th><th class="r">Importe</th></tr></thead><tbody><tr><td>01</td><td>Estuche MDF 6 mm con tapa grabada</td><td class="r">50</td><td class="r">$185.00</td><td class="r">$9,250.00</td></tr><tr class="total"><td colspan="4" class="r"><b>Total</b></td><td class="r"><span class="tot-pill"><span class="dot"></span>$10,730.00</span></td></tr></tbody></table><p class="frase">${esc(brDatos().gracias)}</p>`;
+  body += brFirmaSola('Atentamente');
   brOpen(brDoc({ title: 'Membrete de muestra', kicker: 'Muestra de papelería', h1: 'Así se ven tus documentos', folio: ['COT-0000', `Fecha: ${fmtDate(today())}`], body, autoPrint: false, dot: false }));
 }
 
@@ -4423,7 +4433,7 @@ function salPrint(id) {
     ${s.notas ? `<h2>Instrucciones del proceso</h2><div class="nota" style="font-size:10pt">${esc(s.notas)}</div>` : ''}
     <div class="panel" style="margin-top:5mm"><div class="lbl">Condiciones</div><div class="nota">${esc(salCondDef())}</div></div>
     <div class="grid2" style="font-size:9pt"><div><span class="lbl">Entrega (taller):</span> ${esc(s.entrega || '')}</div><div><span class="lbl">Transporta:</span> ${esc(s.transporta || '')}</div></div>
-    <div class="firmas"><div>Entrega · ${esc(D.empresa)}<br><span class="nota">Nombre, firma, fecha y hora</span></div><div>Transporta<br><span class="nota">Nombre y firma</span></div><div>Recibe · ${esc(s.destino)}<br><span class="nota">Nombre, firma, fecha y hora</span></div></div>
+    <div class="firmas"><div>${brFirma('Entrega')}</div><div>Transporta<br><span class="nota">Nombre y firma</span></div><div>Recibe · ${esc(s.destino)}<br><span class="nota">Nombre, firma, fecha y hora</span></div></div>
     <p class="nota" style="text-align:center;margin-top:6mm">Original para el proveedor · Copia firmada para el taller</p>`;
   brOpen(brDoc({ title: `${s.folio} · Nota de salida`, kicker: 'Nota de salida de mercancía · proceso externo', h1: `${s.proceso} · ${s.destino}`.slice(0, 80), folio: [s.folio, `Fecha de salida: ${fmtDate(s.fecha)}`], body, extraCss: '.firmas{gap:8mm}.firmas div{font-size:8.5pt}' }));
 }
@@ -4433,7 +4443,7 @@ function salRecPrint(id, n) {
     <table class="t"><thead><tr><th>Descripción</th><th class="r">Salió</th><th class="r">Regresa bien</th><th class="r">Merma / daño</th></tr></thead><tbody>
     ${r.items.map(x => { const it = s.items[x.i]; return `<tr><td>${esc(it.desc)}</td><td class="r num">${num(it.cant)}</td><td class="r num">${num(x.cant)}</td><td class="r num">${num(x.merma) || '—'}</td></tr>`; }).join('')}</tbody></table>
     ${r.nota ? `<div class="panel"><div class="lbl">Observaciones</div><div class="nota">${esc(r.nota)}</div></div>` : ''}
-    <div class="firmas"><div>Entrega · ${esc(s.destino)}</div><div>Recibe · ${esc(r.recibe || brDatos().empresa)}</div></div>`;
+    <div class="firmas"><div>Entrega · ${esc(s.destino)}</div><div>${brFirma('Recibe')}</div></div>`;
   brOpen(brDoc({ title: `${s.folio} · Recepción`, kicker: 'Comprobante de regreso de proceso externo', h1: `Regreso · ${s.proceso}`, folio: [`${s.folio}-R${n + 1}`, `Fecha: ${fmtDate(r.fecha)}`], body }));
 }
 
@@ -4591,7 +4601,7 @@ function dpPrint(id) {
       <div class="grid2" style="font-size:9pt;margin-bottom:3mm"><div><span class="lbl">Conformidad:</span> ${esc(d.conformidad || '')}</div><div><span class="lbl">Transporte:</span> ${esc(d.transporte || 'Entrega directa')}</div></div>
       ${d.obs ? `<div class="panel"><div class="lbl">Observaciones</div><div class="nota">${esc(d.obs)}</div></div>` : ''}
       <div class="nota">Revise la mercancía al recibirla. Cualquier faltante o daño debe anotarse en este documento antes de firmar.</div>
-      <div class="firmas"><div>Entrega · ${esc(d.entrega || D.empresa)}</div><div>Recibe · ${esc(d.recibe || '')}${d.cargo ? '<br><span class="nota">' + esc(d.cargo) + '</span>' : ''}<br><span class="nota">Nombre, firma y fecha</span></div></div>`;
+      <div class="firmas"><div>${brFirma('Entrega')}</div><div>Recibe · ${esc(d.recibe || '')}${d.cargo ? '<br><span class="nota">' + esc(d.cargo) + '</span>' : ''}<br><span class="nota">Nombre, firma y fecha</span></div></div>`;
     h1 = `Entrega · ${p.nombre}`;
   } else if (d.tipo === 'informe') {
     const bar = `<div style="height:8px;border-radius:99px;background:${BR.arena};overflow:hidden;margin-top:2mm"><div style="height:100%;width:${num(d.avance)}%;background:${BR.ambar}"></div></div>`;
@@ -4601,7 +4611,7 @@ function dpPrint(id) {
       ${d.siguiente ? `<h2 style="margin-top:5mm">Siguientes pasos</h2><div class="nota" style="font-size:10pt">${esc(d.siguiente)}</div>` : ''}
       ${d.incidencias ? `<div class="panel" style="margin-top:5mm"><div class="lbl">Pendientes del cliente / incidencias</div><div class="nota">${esc(d.incidencias)}</div></div>` : ''}
       ${res.some(r => r.entregado) ? `<h2 style="margin-top:5mm">Entregas</h2><table class="t"><thead><tr><th>Partida</th><th class="r">Total</th><th class="r">Entregado</th><th class="r">Pendiente</th></tr></thead><tbody>${res.map(r => `<tr><td>${esc(r.desc)}</td><td class="r num">${r.cant}</td><td class="r num">${r.entregado}</td><td class="r num">${r.pendiente}</td></tr>`).join('')}</tbody></table>` : ''}
-      ${d.mostrarPagos ? dpPagos(p) : ''}${p.fechaEntrega ? `<div class="nota">Fecha de entrega comprometida: ${fmtDate(p.fechaEntrega)}</div>` : ''}<p class="frase">${esc(D.gracias)}</p>`;
+      ${d.mostrarPagos ? dpPagos(p) : ''}${p.fechaEntrega ? `<div class="nota">Fecha de entrega comprometida: ${fmtDate(p.fechaEntrega)}</div>` : ''}<p class="frase">${esc(D.gracias)}</p>${brFirmaSola('Atentamente')}`;
     h1 = `Avance · ${p.nombre}`;
   } else if (d.tipo === 'acta') {
     const res = dpResumen(p); const rems = dpOf(p.id, 'remision').filter(x => x.estado !== 'Cancelada');
@@ -4612,7 +4622,7 @@ function dpPrint(id) {
       ${d.obs ? `<div class="panel"><div class="lbl">Observaciones</div><div class="nota">${esc(d.obs)}</div></div>` : ''}
       ${d.mostrarPagos ? dpPagos(p) : ''}
       ${d.garantia ? `<h2>Garantía y cuidados</h2><div class="nota">${esc(d.garantia)}</div>` : ''}
-      <div class="firmas"><div>Entrega · ${esc(d.entrega || D.empresa)}</div><div>Recibe de conformidad · ${esc(d.recibe || '')}<br><span class="nota">Nombre, firma y fecha</span></div></div>`;
+      <div class="firmas"><div>${brFirma('Entrega')}</div><div>Recibe de conformidad · ${esc(d.recibe || '')}<br><span class="nota">Nombre, firma y fecha</span></div></div>`;
     h1 = `Entrega final · ${p.nombre}`;
   } else {
     const chk = String(d.checklist || '').split('\n').map(s => s.trim()).filter(Boolean);
@@ -4621,7 +4631,7 @@ function dpPrint(id) {
       <div class="panel grid2"><div><div class="lbl">Máquinas / procesos</div><div class="nota">${esc(d.maquinas || p.proceso || '')}</div></div><div><div class="lbl">Materiales</div><div class="nota">${esc(d.materiales || '')}</div></div></div>
       ${d.instrucciones ? `<h2>Especificaciones</h2><div class="nota" style="font-size:10pt">${esc(d.instrucciones)}</div>` : ''}
       ${chk.length ? `<h2 style="margin-top:5mm">Verificación</h2><div style="font-size:10pt">${chk.map(c => `<div>☐ ${esc(c)}</div>`).join('')}</div>` : ''}
-      <div class="firmas"><div>Elaboró</div><div>Fabricó</div><div>Revisó calidad</div></div>`;
+      <div class="firmas"><div>${brFirma('Elaboró')}</div><div>Fabricó</div><div>Revisó calidad</div></div>`;
     h1 = `OT · ${p.nombre}`;
   }
   brOpen(brDoc({ title: `${d.folio} · ${T.l}`, kicker: T.kick, h1: h1.slice(0, 80), folio: [d.folio, `Fecha: ${fmtDate(d.fecha)}`], body, dot: d.tipo !== 'informe' }));
@@ -4636,6 +4646,57 @@ function dpWa(id) {
   window.open(url, '_blank', 'noopener');
 }
 
+
+/* ---------- Firma del responsable: captura, limpieza y ajustes ---------- */
+function firmaLimpiar(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const W = Math.min(1600, img.naturalWidth), H = Math.round(img.naturalHeight * W / img.naturalWidth);
+      const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(img, 0, 0, W, H);
+      const d = x.getImageData(0, 0, W, H), a = d.data; const lum = new Float32Array(W * H);
+      for (let i = 0; i < W * H; i++) lum[i] = 0.3 * a[i * 4] + 0.59 * a[i * 4 + 1] + 0.11 * a[i * 4 + 2];
+      /* fondo: brillo máximo por bloque, suavizado con sus vecinos (corrige sombras de la foto) */
+      const bs = 48, gw = Math.ceil(W / bs), gh = Math.ceil(H / bs), raw = new Float32Array(gw * gh), bg = new Float32Array(gw * gh);
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) { const v = []; for (let y = gy * bs; y < Math.min(H, gy * bs + bs); y += 3) for (let xx = gx * bs; xx < Math.min(W, gx * bs + bs); xx += 3) v.push(lum[y * W + xx]); v.sort((p, q) => p - q); raw[gy * gw + gx] = v[Math.floor(v.length * 0.9)] || 255; }
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) { let m = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = gy + dy, xq = gx + dx; if (yy >= 0 && yy < gh && xq >= 0 && xq < gw) { m += raw[yy * gw + xq]; n++; } } bg[gy * gw + gx] = Math.max(raw[gy * gw + gx], m / n); }
+      const k = new Float32Array(W * H), colN = new Uint16Array(W), rowN = new Uint16Array(H);
+      for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { const i = y * W + xx; const r = lum[i] / bg[Math.floor(y / bs) * gw + Math.floor(xx / bs)]; let v = Math.max(0, Math.min(1, (0.78 - r) / 0.26)); if (v < 0.2) v = 0; k[i] = v; if (v > 0.55) { colN[xx]++; rowN[y]++; } }
+      /* recorte: el tramo continuo más largo de columnas/filas con tinta (ignora puntitos aislados) */
+      const span = (arr, min, gap) => { let best = [0, -1], s0 = -1, last = -1, tot = 0, bt = 0; for (let i = 0; i < arr.length; i++) { if (arr[i] >= min) { if (s0 < 0 || i - last > gap) { s0 = i; tot = 0; } last = i; tot += arr[i]; if (tot > bt) { bt = tot; best = [s0, i]; } } } return best; };
+      const [cx0, cx1] = span(colN, 2, 60), [cy0, cy1] = span(rowN, 2, 60);
+      if (cx1 <= cx0 || cy1 <= cy0) { rej(new Error('No se encontró la firma en la foto')); return; }
+      const pad = 10, x0 = Math.max(0, cx0 - pad), y0 = Math.max(0, cy0 - pad), x1 = Math.min(W - 1, cx1 + pad), y1 = Math.min(H - 1, cy1 + pad);
+      for (let i = 0; i < W * H; i++) { a[i * 4] = 24; a[i * 4 + 1] = 30; a[i * 4 + 2] = 60; a[i * 4 + 3] = Math.round(Math.min(1, k[i] * 1.25) * 255); }
+      x.clearRect(0, 0, W, H); x.putImageData(d, 0, 0);
+      const ow = 700, oh = Math.max(1, Math.round((y1 - y0) * ow / (x1 - x0))); const o = document.createElement('canvas'); o.width = ow; o.height = oh;
+      o.getContext('2d').drawImage(c, x0, y0, x1 - x0, y1 - y0, 0, 0, ow, oh); res(o.toDataURL('image/png'));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('No se pudo leer la imagen')); }; img.src = url;
+  });
+}
+function openFirmaConfig() {
+  const F = brFirmaCfg(); ui.firmaTmp = F.img; formCtx = null;
+  openModal(`${modalHead('Firma del responsable', 'Se imprime en cotizaciones, remisiones, recibos, informes, notas de salida, órdenes de trabajo y documentos legales')}
+  <div class="modal-body space-y-4">
+    <div class="rounded-xl border border-slate-200 bg-white p-4 text-center"><div id="firmaPrev" class="min-h-[90px] grid place-items-center">${F.img ? `<img src="${F.img}" alt="Firma" class="max-h-28 mx-auto">` : '<span class="text-sm text-slate-400">Sin firma cargada</span>'}</div><div class="border-t border-slate-800 mt-1 pt-1 text-sm font-semibold" id="firmaNomPrev">${esc(F.nombre)}</div></div>
+    <label class="block"><span class="lbl">Foto o escaneo de la firma (en hoja blanca)</span><input type="file" accept="image/*" class="inp" id="firmaFile"></label>
+    <div class="text-[11px] text-slate-500">La app quita el fondo y recorta la firma. Se guarda en tus ajustes y se sincroniza con tu Drive; no se publica en GitHub.</div>
+    <div class="grid sm:grid-cols-2 gap-3"><label class="block"><span class="lbl">Nombre bajo la firma</span><input class="inp" id="firmaNombre" value="${esc(F.nombre)}"></label><label class="block"><span class="lbl">Cargo</span><input class="inp" id="firmaCargo" value="${esc(F.cargo)}"></label></div>
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" id="firmaAuto" ${F.auto ? 'checked' : ''}> Firmar automáticamente los formatos del taller</label>
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" id="firmaLegal" ${F.legal ? 'checked' : ''}> Incluir también en contratos y documentos legales</label>
+  </div>
+  <div class="modal-foot">${F.img ? `<button class="btn btn-danger mr-auto" data-act="firma-quitar">${ic('trash-2')}Quitar firma</button>` : ''}<button class="btn" data-act="pap-preview">${ic('eye')}Ver muestra</button><button class="btn btn-primary" data-act="firma-save">${ic('check')}Guardar</button></div>`, 'lg');
+  const fi = document.getElementById('firmaFile');
+  fi.addEventListener('change', async () => { const f = fi.files[0]; if (!f) return; try { ui.firmaTmp = await firmaLimpiar(f); document.getElementById('firmaPrev').innerHTML = `<img src="${ui.firmaTmp}" alt="Firma" class="max-h-28 mx-auto">`; } catch (e) { toast(e.message, 'error'); } });
+  document.getElementById('firmaNombre').addEventListener('input', e => { document.getElementById('firmaNomPrev').textContent = e.target.value; });
+}
+Object.assign(H, {
+  'firma-config': () => openFirmaConfig(),
+  'firma-save': () => { updateSettings({ firma: { img: ui.firmaTmp || '', nombre: document.getElementById('firmaNombre').value.trim() || 'Juan Carlos Camacho Aceves', cargo: document.getElementById('firmaCargo').value.trim(), auto: document.getElementById('firmaAuto').checked, legal: document.getElementById('firmaLegal').checked } }); ui.firmaTmp = null; closeModal(); render(); toast('Firma guardada', 'ok'); },
+  'firma-quitar': () => { if (!confirm('¿Quitar la firma de los formatos?')) return; updateSettings({ firma: { ...(db.settings.firma || {}), img: '' } }); closeModal(); render(); toast('Firma quitada'); }
+});
 </script>
 </body>
 </html>
