@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -134,7 +134,7 @@ const MULTIPART_LIMIT = 5 * 1024 * 1024;        // > 5 MB → subida reanudable
 const TOMBSTONE_TTL = 90 * 24 * 3600 * 1000;     // registros borrados se purgan a los 90 días
 const POLL_MS = 30000;                            // revisión de cambios remotos
 
-const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos'];
+const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos','salidas','docsProy'];
 const PROCESOS = ['Router CNC','Láser CO₂','Carpintería','Impresión 3D','Herrería','Mixto'];
 const ETAPAS = ['Cotización','Aprobado','Diseño','Producción','Acabado','Listo para entregar','Entregado','Cancelado'];
 const ETAPAS_TALLER = ['Aprobado','Diseño','Producción','Acabado','Listo para entregar'];
@@ -621,6 +621,7 @@ function overdueItems() {
   list('avisos').forEach(a => { if (!a.completado && isYMD(a.fecha) && a.fecha < t) out.push({ kind:'aviso', id:a.id, title:a.titulo, fecha:a.fecha }); });
   list('proyectos').forEach(p => { if (isActive(p) && p.etapa !== 'Cotización' && isYMD(p.fechaEntrega) && p.fechaEntrega < t) out.push({ kind:'entrega', id:p.id, title:`Entrega: ${p.nombre}`, fecha:p.fechaEntrega }); });
   list('hjPedidos').forEach(p => { if (!hjDone(p) && isYMD(p.fechaEntrega) && p.fechaEntrega < t) out.push({ kind:'hj', id:p.id, title:`Hebillas JA: ${p.titulo} (${hjPendiente(p)} pend.)`, fecha:p.fechaEntrega }); });
+  list('salidas').forEach(x => { if (['Enviada', 'En proceso', 'Regreso parcial'].includes(x.estado) && isYMD(x.regreso) && x.regreso < t) out.push({ kind:'salida', id:x.id, title:`Regreso de ${x.proceso}: ${x.folio} · ${x.destino}`, fecha:x.regreso }); });
   return out.sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
 function eventsByDate() {
@@ -632,6 +633,7 @@ function eventsByDate() {
   list('legal').forEach(d => { if (d.estado !== 'Archivado' && isYMD(d.revision)) add(d.revision, { kind:'legal', id:d.id, title:`Revisión legal · ${d.titulo}`, done:false, color:'#7c3aed', tipo:'Revisión legal' }); });
   list('hjPedidos').forEach(p => { if (p.etapa !== 'Cancelado') add(p.fechaEntrega, { kind:'hj', id:p.id, title:`Hebillas JA · ${p.titulo} (${hjPendiente(p)} pend.)`, done: p.etapa === 'Entregado', color: p.etapa === 'Entregado' ? '#94a3b8' : '#0891b2' }); });
   list('citas').forEach(c => { if (!['Cancelada', 'No asistió'].includes(c.estado)) add(c.fecha, { kind:'cita', id:c.id, title:`Cita · ${c.tipo} · ${c.nombre || ''}`, hora:c.hora, tipo:c.estado, done:c.estado === 'Realizada', color: c.estado === 'Solicitada' ? '#d97706' : '#0891b2' }); });
+  list('salidas').forEach(x => { if (x.estado !== 'Cancelada') add(x.regreso, { kind:'salida', id:x.id, title:`Regresa de ${x.proceso} · ${x.folio} · ${x.destino}`, tipo:'Proceso externo · ' + x.estado, done: x.estado === 'Recibida', color: x.estado === 'Recibida' ? '#94a3b8' : '#d97706' }); });
   Object.values(map).forEach(arr => arr.sort((a, b) => String(a.hora || '99').localeCompare(String(b.hora || '99'))));
   return map;
 }
@@ -658,6 +660,7 @@ const NAV = [
   { id:'proyectos', label:'Proyectos', icon:'folder-kanban', group:'Operación' },
   { id:'produccion', label:'Producción', icon:'factory', group:'Operación' },
   { id:'hebillas', label:'Hebillas JA', icon:'award', group:'Operación' },
+  { id:'salidas', label:'Salidas a proceso', icon:'arrow-up-from-line', group:'Operación' },
   { id:'diseno', label:'Diseño y mockups', icon:'palette', group:'Operación' },
   { id:'ventas', label:'Ventas', icon:'file-text', group:'Operación' },
   { id:'clientes', label:'Clientes / CRM', icon:'users', group:'Operación' },
@@ -835,7 +838,7 @@ function dayPanelHTML() {
     ${e.length ? `<div class="space-y-2">${e.map(x => eventRow(x)).join('')}</div>` : `<div class="text-sm text-slate-400 py-3">Sin compromisos este día.</div>`}</div>`;
 }
 function eventRow(x) {
-  const act = x.kind === 'aviso' ? 'edit-aviso' : x.kind === 'entrega' ? 'open-proyecto' : x.kind === 'hj' ? 'open-hj' : x.kind === 'legal' ? 'legal-view' : x.kind === 'cita' ? 'cita-edit' : 'edit-cotizacion';
+  const act = x.kind === 'aviso' ? 'edit-aviso' : x.kind === 'entrega' ? 'open-proyecto' : x.kind === 'hj' ? 'open-hj' : x.kind === 'legal' ? 'legal-view' : x.kind === 'cita' ? 'cita-edit' : x.kind === 'salida' ? 'sal-open' : 'edit-cotizacion';
   return `<div class="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
     ${x.kind === 'aviso' ? `<button data-act="toggle-aviso" data-id="${x.id}" class="shrink-0 ${x.done ? 'text-green-600' : 'text-slate-300'}" aria-label="Completar">${ic(x.done ? 'circle-check' : 'circle', 'w-5 h-5')}</button>` : `<span class="status-dot" style="background:${x.color}"></span>`}
     <button data-act="${act}" data-id="${x.id}" class="flex-1 min-w-0 text-left"><div class="text-sm font-medium truncate ${x.done ? 'line-through text-slate-400' : ''}">${esc(x.title)}</div><div class="text-[11px] text-slate-500">${x.hora ? esc(x.hora) + ' · ' : ''}${x.tipo ? esc(x.tipo) : x.kind === 'entrega' ? 'Entrega de proyecto' : x.kind === 'hj' ? 'Entrega Hebillas JA' : 'Cotización'}</div></button></div>`;
@@ -1068,7 +1071,7 @@ PAGES.agenda = () => {
   const next = [];
   for (let i = 0; i <= 14; i++) { const d = parseYMD(t); d.setDate(d.getDate() + i); const k = ymd(d); (ev[k] || []).filter(x => !x.done).forEach(x => next.push({ ...x, fecha:k })); }
   return `<div class="space-y-4">
-    ${od.length ? `<div class="card !border-red-200 !bg-red-50"><div class="font-bold text-red-700 flex items-center gap-2 mb-2">${ic('triangle-alert')}${od.length} fuera de plazo</div><div class="space-y-2">${od.map(o => `<div class="flex items-center gap-2 bg-white rounded-xl border border-red-100 px-3 py-2"><button class="flex-1 min-w-0 text-left" data-act="${o.kind === 'aviso' ? 'edit-aviso' : o.kind === 'hj' ? 'open-hj' : 'open-proyecto'}" data-id="${o.id}"><div class="text-sm font-semibold truncate">${esc(o.title)}</div><div class="text-[11px] text-red-600">${fmtDate(o.fecha)} · hace ${Math.abs(daysFromToday(o.fecha))} día(s)</div></button>${o.kind === 'aviso' ? `<button class="btn btn-sm" data-act="toggle-aviso" data-id="${o.id}">${ic('check')}Completado</button>` : `<button class="btn btn-sm" data-act="${o.kind === 'hj' ? 'open-hj' : 'open-proyecto'}" data-id="${o.id}">Atender</button>`}</div>`).join('')}</div></div>` : ''}
+    ${od.length ? `<div class="card !border-red-200 !bg-red-50"><div class="font-bold text-red-700 flex items-center gap-2 mb-2">${ic('triangle-alert')}${od.length} fuera de plazo</div><div class="space-y-2">${od.map(o => `<div class="flex items-center gap-2 bg-white rounded-xl border border-red-100 px-3 py-2"><button class="flex-1 min-w-0 text-left" data-act="${o.kind === 'aviso' ? 'edit-aviso' : o.kind === 'hj' ? 'open-hj' : o.kind === 'salida' ? 'sal-open' : 'open-proyecto'}" data-id="${o.id}"><div class="text-sm font-semibold truncate">${esc(o.title)}</div><div class="text-[11px] text-red-600">${fmtDate(o.fecha)} · hace ${Math.abs(daysFromToday(o.fecha))} día(s)</div></button>${o.kind === 'aviso' ? `<button class="btn btn-sm" data-act="toggle-aviso" data-id="${o.id}">${ic('check')}Completado</button>` : `<button class="btn btn-sm" data-act="${o.kind === 'hj' ? 'open-hj' : o.kind === 'salida' ? 'sal-open' : 'open-proyecto'}" data-id="${o.id}">Atender</button>`}</div>`).join('')}</div></div>` : ''}
     <div class="grid lg:grid-cols-3 gap-5">
       <div class="card lg:col-span-2">${calendarHTML({ big:true })}</div>
       <div class="space-y-5">
@@ -1419,6 +1422,7 @@ function openExpediente(id) {
       <button class="btn btn-sm" data-act="new-aviso" data-pid="${p.id}" data-d="${isYMD(p.fechaEntrega) ? p.fechaEntrega : today()}">${ic('bell-plus')}Aviso</button>
       ${cli && cli.telefono ? `<a class="btn btn-sm" target="_blank" rel="noopener" href="https://wa.me/${waNumber(cli.telefono)}?text=${encodeURIComponent(`Hola ${cli.nombre}, te comparto el avance de tu proyecto "${p.nombre}" (${p.folio}): ${p.etapa}, ${num(p.avance)}%.`)}">${ic('message-circle')}Avance por WhatsApp</a>` : ''}
     </div>
+    ${dpPanel(p)}
     ${attachmentsPanel('proyectos', p)}
     ${(() => { const ld = list('legal').filter(x => x.proyectoId === p.id); return `<div><div class="flex items-center justify-between mb-2"><div class="font-bold">Documentos legales</div><button class="btn btn-sm" data-act="legal-gen-proj" data-id="${p.id}">${ic('file-signature')}Generar contrato</button></div>${ld.length ? `<div class="space-y-2">${ld.map(x => `<button class="w-full text-left flex justify-between items-center rounded-xl border border-slate-200 px-3 py-2" data-act="legal-view" data-id="${x.id}"><span class="text-sm">${esc(x.titulo)}</span>${badge(x.estado, legalColor(x.estado))}</button>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin documentos vinculados.</div>'}</div>`; })()}
     <div><div class="font-bold mb-2">Bitácora del proyecto</div>
@@ -4219,6 +4223,419 @@ function boot() {
   setInterval(() => { if (document.visibilityState === 'visible' && Sync.hasToken() && navigator.onLine) Sync.syncNow(); else if (!Sync.hasToken() && Sync.status === 'ok') Sync.setStatus(Sync.computeIdle()); }, POLL_MS);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+/* =====================================================================
+   SALIDAS A PROCESO EXTERNO v1.9 · Nota de salida de mercancía para
+   maquila / proceso fuera del taller (pintura, galvanizado, tapicería…),
+   control de regreso (parcial o total), merma, inventario y agenda.
+   ===================================================================== */
+const SAL_PROCESOS = ['Pintura electrostática', 'Pintura / laca', 'Barniz / sellador', 'Galvanizado', 'Cromado / niquelado', 'Sandblast', 'Tapicería', 'Corte o doblez de metal', 'Soldadura / herrería', 'Serigrafía / impresión', 'Corte láser externo', 'Maquila de carpintería', 'Otro'];
+const SAL_ESTADOS = ['Enviada', 'En proceso', 'Regreso parcial', 'Recibida', 'Cancelada'];
+const SAL_COLOR = { Enviada:'#d97706', 'En proceso':'#2563eb', 'Regreso parcial':'#7c3aed', Recibida:'#15803d', Cancelada:'#94a3b8' };
+const SAL_ACTIVA = s => ['Enviada', 'En proceso', 'Regreso parcial'].includes(s.estado);
+const salFolio = () => { const y = new Date().getFullYear(); const n = list('salidas').filter(v => (v.folio || '').startsWith(`NS-${y}-`)).map(v => parseInt(v.folio.split('-')[2], 10) || 0); return `NS-${y}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(4, '0')}`; };
+const salRecibido = (s, i) => (s.recepciones || []).reduce((t, r) => t + num(((r.items || []).find(x => x.i === i) || {}).cant), 0);
+const salMerma = (s, i) => (s.recepciones || []).reduce((t, r) => t + num(((r.items || []).find(x => x.i === i) || {}).merma), 0);
+const salPend = (s, i) => Math.max(0, num((s.items || [])[i].cant) - salRecibido(s, i) - salMerma(s, i));
+const salPendTot = s => (s.items || []).reduce((t, _, i) => t + salPend(s, i), 0);
+const salCondDef = () => (db.settings.salidas || {}).condiciones || 'La mercancía descrita es propiedad de CNC Manufacturing y se entrega únicamente para el proceso indicado. Deberá regresar en la misma cantidad, sin uso distinto al autorizado. Cualquier daño, faltante o merma se reporta por escrito antes de la devolución. Esta nota no ampara venta ni traslado de propiedad.';
+const salDestinos = () => [...new Set([...list('compras').map(x => x.proveedor), ...list('salidas').map(x => x.destino)].filter(Boolean))].sort();
+
+PAGES.salidas = () => {
+  const fl = ui.f.sal || ''; const t = today();
+  const ss = list('salidas').filter(s => (!fl || (fl === 'activas' ? SAL_ACTIVA(s) : s.estado === fl)) && matchQ('salidas', s.folio, s.destino || '', s.proceso || '', (getRec('proyectos', s.proyectoId) || {}).nombre || '', ...(s.items || []).map(i => i.desc)))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const act = list('salidas').filter(SAL_ACTIVA);
+  const venc = act.filter(s => s.regreso && s.regreso < t);
+  const piezas = act.reduce((n, s) => n + salPendTot(s), 0);
+  return `<div class="space-y-4">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard('Fuera del taller', act.length, 'Notas de salida abiertas', 'arrow-up-from-line', '#d97706')}
+      ${kpiCard('Regreso vencido', venc.length, venc.length ? 'Llama al proveedor' : 'Todo a tiempo', 'triangle-alert', venc.length ? '#b91c1c' : '#64748b')}
+      ${kpiCard('Piezas por regresar', piezas, 'Suma de pendientes', 'package', '#2563eb')}
+      ${kpiCard('Costo estimado abierto', money(act.reduce((n, s) => n + num(s.costo), 0)), 'Servicios por pagar', 'wallet', '#15803d')}
+    </div>
+    <div class="flex flex-wrap gap-2 items-center">${searchBox('salidas', 'Buscar folio, proveedor, proceso, pieza o proyecto…')}
+      <select data-f="sal" class="inp !w-auto"><option value="">Todas</option><option value="activas" ${fl === 'activas' ? 'selected' : ''}>Abiertas</option>${SAL_ESTADOS.map(e => `<option ${fl === e ? 'selected' : ''}>${e}</option>`).join('')}</select>
+      <button class="btn btn-primary" data-act="sal-new">${ic('plus')}Nueva nota de salida</button><button class="btn btn-ghost" data-act="sal-config" title="Texto de condiciones">${ic('settings')}</button></div>
+    <div class="card !p-0 overflow-hidden">${ss.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Nota</th><th class="hidden md:table-cell">Proceso</th><th class="hidden sm:table-cell">Salida</th><th>Regreso</th><th class="text-right">Pendiente</th><th>Estado</th></tr></thead><tbody>
+      ${ss.map(s => { const pr = getRec('proyectos', s.proyectoId); const late = SAL_ACTIVA(s) && s.regreso && s.regreso < t; return `<tr class="row-link" data-act="sal-open" data-id="${s.id}"><td><div class="font-semibold">${esc(s.folio)} · ${esc(s.destino || '')}</div><div class="text-[11px] text-slate-500">${(s.items || []).length} partida(s)${pr ? ' · ' + esc(pr.folio) + ' ' + esc(pr.nombre) : ''}</div></td>
+        <td class="hidden md:table-cell text-sm">${esc(s.proceso || '')}</td><td class="hidden sm:table-cell text-sm">${fmtDateShort(s.fecha)}</td><td class="text-sm ${late ? 'text-red-600 font-semibold' : ''}">${s.regreso ? fmtDateShort(s.regreso) : '—'}${late ? ' · vencido' : ''}</td>
+        <td class="text-right font-semibold">${SAL_ACTIVA(s) ? salPendTot(s) : '—'}</td><td>${badge(s.estado, SAL_COLOR[s.estado])}</td></tr>`; }).join('')}</tbody></table></div>`
+      : emptyState('Sin notas de salida. Crea una cuando mandes piezas a pintar, galvanizar, tapizar u otro proceso fuera del taller.', `<button class="btn btn-primary" data-act="sal-new">${ic('plus')}Nueva nota de salida</button>`)}</div>
+    <div class="text-[12px] text-slate-500">Al crear la nota, los artículos ligados al catálogo salen del inventario; regresan al registrar la recepción. El regreso estimado aparece en la Agenda.</div>
+  </div>`;
+};
+
+/* ---------- Formulario ---------- */
+const salRow = (it = {}) => {
+  const cat = list('catalogo').filter(a => a.tipo !== 'Servicio').sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+  return `<div class="grid grid-cols-12 gap-2 sal-row items-start">
+    <input class="inp col-span-12 sm:col-span-5" data-si="desc" placeholder="Descripción de la pieza (ej. Base metálica 40×40 cm)" value="${esc(it.desc || '')}">
+    <input class="inp col-span-3 sm:col-span-2" data-si="cant" type="number" inputmode="decimal" min="0" placeholder="Cant." value="${esc(it.cant ?? '')}">
+    <input class="inp col-span-3 sm:col-span-1" data-si="unidad" placeholder="pza" value="${esc(it.unidad || 'pza')}" list="salUnits">
+    <select class="inp col-span-5 sm:col-span-3" data-si="articuloId" title="Artículo del catálogo (mueve inventario)"><option value="">— Sin inventario —</option>${cat.map(a => `<option value="${a.id}" ${it.articuloId === a.id ? 'selected' : ''}>${esc(a.nombre)}${a.sku ? ' · ' + esc(a.sku) : ''}</option>`).join('')}</select>
+    <button type="button" class="btn btn-ghost btn-sm col-span-1" data-act="sal-row-del" aria-label="Quitar renglón">${ic('x')}</button>
+    <input class="inp col-span-12 !min-h-0 !py-1.5 text-[13px]" data-si="nota" placeholder="Observaciones de la pieza (color, acabado, medida, estado en que sale)" value="${esc(it.nota || '')}"></div>`;
+};
+function openSalidaForm(id, preset = {}) {
+  const s = id ? getRec('salidas', id) : null;
+  if (s && (s.recepciones || []).length) { toast('Ya tiene recepciones registradas; solo puedes editar datos generales', 'info', 4000); }
+  const d = s || { fecha: today(), proceso: SAL_PROCESOS[0], estado:'Enviada', items:[{ unidad:'pza' }], ...preset };
+  const ps = list('proyectos').filter(p => p.etapa !== 'Cancelado').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const lockItems = s && (s.recepciones || []).length;
+  formCtx = null; ui.salEdit = s ? s.id : null;
+  openModal(`${modalHead(s ? `Editar ${s.folio}` : 'Nueva nota de salida', 'Mercancía que sale del taller a un proceso externo')}
+  <div class="modal-body space-y-4" id="salForm">
+    <div class="grid sm:grid-cols-2 gap-3">
+      <label class="block sm:col-span-2"><span class="lbl">Proveedor / maquilador que recibe *</span><input class="inp" id="sf_destino" list="salDest" value="${esc(d.destino || '')}" placeholder="Ej. Pinturas Electrostáticas del Bajío"><datalist id="salDest">${salDestinos().map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+      <label class="block"><span class="lbl">Contacto y teléfono</span><input class="inp" id="sf_contacto" value="${esc(d.contacto || '')}" placeholder="Nombre · 33 1234 5678"></label>
+      <label class="block"><span class="lbl">Dirección de entrega</span><input class="inp" id="sf_direccion" value="${esc(d.direccion || '')}"></label>
+      <label class="block"><span class="lbl">Proceso a realizar *</span><input class="inp" id="sf_proceso" list="salProc" value="${esc(d.proceso || '')}"><datalist id="salProc">${SAL_PROCESOS.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+      <label class="block"><span class="lbl">Proyecto</span><select class="inp" id="sf_proyecto"><option value="">— Sin proyecto —</option>${ps.map(p => `<option value="${p.id}" ${d.proyectoId === p.id ? 'selected' : ''}>${esc(p.folio)} · ${esc(p.nombre)}</option>`).join('')}</select></label>
+      <label class="block"><span class="lbl">Fecha de salida</span><input type="date" class="inp" id="sf_fecha" value="${esc(d.fecha || today())}"></label>
+      <label class="block"><span class="lbl">Regreso estimado</span><input type="date" class="inp" id="sf_regreso" value="${esc(d.regreso || '')}"></label>
+      <label class="block"><span class="lbl">Entrega (del taller)</span><input class="inp" id="sf_entrega" value="${esc(d.entrega || db.settings.usuario || '')}"></label>
+      <label class="block"><span class="lbl">Transporta (nombre, vehículo o paquetería)</span><input class="inp" id="sf_transporta" value="${esc(d.transporta || '')}" placeholder="Ej. Juan · Nissan NP300 · placas JXX-123"></label>
+      <label class="block"><span class="lbl">Costo estimado del servicio</span><input class="inp" id="sf_costo" type="number" inputmode="decimal" value="${esc(d.costo ?? '')}"></label>
+    </div>
+    <div><div class="flex items-center justify-between mb-2"><span class="lbl !mb-0">Mercancía que sale *</span>${lockItems ? '<span class="text-[11px] text-amber-700">Bloqueado: ya hay recepciones</span>' : `<button type="button" class="btn btn-sm" data-act="sal-row-add">${ic('plus')}Agregar pieza</button>`}</div>
+      <datalist id="salUnits"><option value="pza"><option value="juego"><option value="hoja"><option value="m"><option value="m²"><option value="kg"></datalist>
+      <div class="space-y-3 ${lockItems ? 'pointer-events-none opacity-60' : ''}" id="salRows">${(d.items && d.items.length ? d.items : [{}]).map(salRow).join('')}</div></div>
+    <label class="block"><span class="lbl">Instrucciones para el proveedor</span><textarea class="inp" id="sf_notas" rows="3" placeholder="Color RAL 9005 negro mate, proteger roscas, no pintar caras interiores…">${esc(d.notas || '')}</textarea></label>
+    <div class="text-[11px] text-slate-500">Si eliges un artículo del catálogo, sale del inventario al guardar y regresa cuando registres la recepción.</div>
+  </div>
+  <div class="modal-foot">${s ? `<button class="btn" data-act="sal-open" data-id="${s.id}">Cancelar</button>` : '<button class="btn" data-act="modal-close">Cancelar</button>'}<button class="btn btn-primary" data-act="sal-save">${ic('check')}${s ? 'Guardar cambios' : 'Crear nota de salida'}</button></div>`, 'xl');
+}
+function salSave() {
+  const v = k => ($('#sf_' + k) || {}).value || '';
+  const s = ui.salEdit ? getRec('salidas', ui.salEdit) : null;
+  const items = [...document.querySelectorAll('#salRows .sal-row')].map(r => ({ desc: r.querySelector('[data-si=desc]').value.trim(), cant: num(r.querySelector('[data-si=cant]').value), unidad: r.querySelector('[data-si=unidad]').value.trim() || 'pza', articuloId: r.querySelector('[data-si=articuloId]').value, nota: r.querySelector('[data-si=nota]').value.trim() }))
+    .map(it => { if (!it.desc && it.articuloId) it.desc = (getRec('catalogo', it.articuloId) || {}).nombre || ''; return it; })
+    .filter(it => it.desc && it.cant > 0);
+  if (!v('destino').trim()) { toast('Escribe quién recibe la mercancía', 'error'); $('#sf_destino').focus(); return; }
+  if (!v('proceso').trim()) { toast('Escribe el proceso a realizar', 'error'); return; }
+  if (!items.length && !(s && (s.recepciones || []).length)) { toast('Agrega al menos una pieza con cantidad', 'error'); return; }
+  const base = { destino: v('destino').trim(), contacto: v('contacto').trim(), direccion: v('direccion').trim(), proceso: v('proceso').trim(), proyectoId: v('proyecto'), fecha: v('fecha') || today(), regreso: v('regreso'), entrega: v('entrega').trim(), transporta: v('transporta').trim(), costo: num(v('costo')), notas: v('notas').trim() };
+  let id;
+  if (s) {
+    const lock = (s.recepciones || []).length;
+    if (!lock && s.estado !== 'Cancelada') salInvRevert(s, 'Edición de nota de salida');
+    id = upsert('salidas', { id: s.id, ...base, ...(lock ? {} : { items, invAplicado: false }) }, { silent:true });
+    if (!lock && s.estado !== 'Cancelada') salInvApply(getRec('salidas', id));
+  } else {
+    id = upsert('salidas', { folio: salFolio(), estado:'Enviada', items, recepciones:[], bitacora:[{ texto:'Nota de salida creada', at:Date.now(), device:deviceLabel() }], ...base }, { silent:true });
+    salInvApply(getRec('salidas', id));
+    const p = getRec('proyectos', base.proyectoId);
+    if (p) upsert('proyectos', { id:p.id, bitacora:[...(p.bitacora || []), { texto:`Salida a proceso externo ${getRec('salidas', id).folio}: ${base.proceso} con ${base.destino} (${items.reduce((n, i) => n + i.cant, 0)} pzas)`, at:Date.now(), device:deviceLabel() }] }, { silent:true });
+  }
+  closeModal(); render(); toast(s ? 'Nota actualizada' : 'Nota de salida creada', 'ok'); openSalida(id);
+}
+/* Inventario: sale lo enviado; regresa lo recibido */
+function salInvApply(s) {
+  if (!s || s.invAplicado) return;
+  (s.items || []).forEach(it => { const a = getRec('catalogo', it.articuloId); if (a && !a.sobrePedido && a.tipo !== 'Servicio') invMov(a.id, -num(it.cant), 'Salida a proceso externo', { ref: s.folio, salidaId: s.id }, `${s.proceso} · ${s.destino}`); });
+  upsert('salidas', { id: s.id, invAplicado: true }, { silent:true });
+}
+function salInvRevert(s, motivo) {
+  if (!s || !s.invAplicado) return;
+  (s.items || []).forEach((it, i) => { const a = getRec('catalogo', it.articuloId); const back = num(it.cant) - salRecibido(s, i) - salMerma(s, i); if (a && !a.sobrePedido && a.tipo !== 'Servicio' && back > 0) invMov(a.id, back, motivo, { ref: s.folio, salidaId: s.id }); });
+  upsert('salidas', { id: s.id, invAplicado: false }, { silent:true });
+}
+
+/* ---------- Detalle ---------- */
+function openSalida(id) {
+  const s = getRec('salidas', id); if (!s) return;
+  const pr = getRec('proyectos', s.proyectoId); const late = SAL_ACTIVA(s) && s.regreso && s.regreso < today();
+  const compra = (s.compraId && getRec('compras', s.compraId)) || list('compras').find(c => String(c.concepto || '').includes(s.folio));
+  formCtx = null;
+  openModal(`${modalHead(`Nota de salida ${s.folio}`, `${s.proceso} · ${s.destino}`)}
+  <div class="modal-body space-y-3">
+    <div class="flex flex-wrap gap-2 items-center">${badge(s.estado, SAL_COLOR[s.estado])}${late ? badge('Regreso vencido', '#b91c1c') : ''}${s.invAplicado ? badge('Inventario descontado', '#64748b') : ''}</div>
+    <div class="grid sm:grid-cols-3 gap-2 text-sm">
+      <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Recibe</div><div class="font-semibold">${esc(s.destino)}</div><div class="text-[12px]">${esc(s.contacto || '')}${s.direccion ? '<br>' + esc(s.direccion) : ''}</div></div>
+      <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Fechas</div><div>Salida: <b>${fmtDate(s.fecha)}</b></div><div class="${late ? 'text-red-600 font-semibold' : ''}">Regreso: <b>${s.regreso ? fmtDate(s.regreso) : 'sin fecha'}</b></div></div>
+      <div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Proyecto y costo</div>${pr ? `<button class="font-semibold underline text-left" data-act="open-proyecto" data-id="${pr.id}">${esc(pr.folio)} · ${esc(pr.nombre)}</button>` : '<div>—</div>'}<div class="text-[12px]">Costo estimado: ${money(s.costo)}${compra ? ` · <button class="underline" data-act="edit-compra" data-id="${compra.id}">compra registrada</button>` : ''}</div></div></div>
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>Pieza</th><th class="text-right">Salió</th><th class="text-right">Regresó</th><th class="text-right">Merma</th><th class="text-right">Pendiente</th></tr></thead><tbody>
+      ${(s.items || []).map((it, i) => `<tr><td><div class="font-semibold text-sm">${esc(it.desc)}</div>${it.nota ? `<div class="text-[11px] text-slate-500">${esc(it.nota)}</div>` : ''}</td><td class="text-right">${num(it.cant)} ${esc(it.unidad || '')}</td><td class="text-right">${salRecibido(s, i)}</td><td class="text-right ${salMerma(s, i) ? 'text-red-600' : ''}">${salMerma(s, i) || '—'}</td><td class="text-right font-bold">${salPend(s, i)}</td></tr>`).join('')}</tbody></table></div>
+    ${s.notas ? `<div class="rounded-xl bg-amber-50 border border-amber-100 p-3 text-sm whitespace-pre-line"><b>Instrucciones:</b> ${esc(s.notas)}</div>` : ''}
+    ${(s.recepciones || []).length ? `<div class="text-sm"><div class="font-semibold mb-1">Recepciones</div>${s.recepciones.map((r, n) => `<div class="flex justify-between gap-2 border-b border-slate-100 py-1"><span>${fmtDate(r.fecha)} · recibió ${esc(r.recibe || '—')} · ${r.items.reduce((t, x) => t + num(x.cant), 0)} pzas${r.items.some(x => num(x.merma)) ? ` · merma ${r.items.reduce((t, x) => t + num(x.merma), 0)}` : ''}${r.nota ? ' · ' + esc(r.nota) : ''}</span><button class="btn btn-ghost btn-sm" data-act="sal-rec-print" data-id="${s.id}" data-n="${n}" title="Imprimir comprobante">${ic('printer')}</button></div>`).join('')}</div>` : ''}
+    <div class="flex flex-wrap gap-2">
+      <button class="btn btn-primary btn-sm" data-act="sal-print" data-id="${s.id}">${ic('printer')}Imprimir nota de salida</button>
+      ${SAL_ACTIVA(s) ? `<button class="btn btn-sm" data-act="sal-recibir" data-id="${s.id}">${ic('package-check')}Registrar regreso</button>` : ''}
+      ${s.estado === 'Enviada' ? `<button class="btn btn-sm" data-act="sal-estado" data-id="${s.id}" data-v="En proceso">${ic('loader')}Marcar en proceso</button>` : ''}
+      <button class="btn btn-sm" data-act="sal-wa" data-id="${s.id}">${ic('message-circle')}Enviar por WhatsApp</button>
+      ${compra ? '' : `<button class="btn btn-sm" data-act="sal-compra" data-id="${s.id}">${ic('receipt')}Registrar costo en Compras</button>`}
+      <button class="btn btn-sm" data-act="sal-edit" data-id="${s.id}">${ic('pencil')}Editar</button>
+      <button class="btn btn-sm" data-act="sal-dup" data-id="${s.id}">${ic('copy')}Duplicar</button>
+    </div></div>
+  <div class="modal-foot">${s.estado !== 'Cancelada' && s.estado !== 'Recibida' ? `<button class="btn btn-danger mr-auto" data-act="sal-cancel" data-id="${s.id}">${ic('ban')}Cancelar nota</button>` : `<button class="btn btn-danger mr-auto" data-act="sal-del" data-id="${s.id}">${ic('trash-2')}Eliminar</button>`}<button class="btn" data-act="modal-close">Cerrar</button></div>`, 'xl');
+}
+function openSalidaRecibir(id) {
+  const s = getRec('salidas', id); if (!s) return;
+  formCtx = null;
+  openModal(`${modalHead(`Registrar regreso · ${s.folio}`, `${s.proceso} · ${s.destino}`)}
+  <div class="modal-body space-y-3" id="salRec">
+    <div class="grid sm:grid-cols-2 gap-3"><label class="block"><span class="lbl">Fecha</span><input type="date" class="inp" id="sr_fecha" value="${today()}"></label><label class="block"><span class="lbl">Recibe en el taller</span><input class="inp" id="sr_recibe" value="${esc(db.settings.usuario || '')}"></label></div>
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>Pieza</th><th class="text-right">Pendiente</th><th class="text-right w-28">Regresa bien</th><th class="text-right w-28">Merma / daño</th></tr></thead><tbody>
+      ${(s.items || []).map((it, i) => { const p = salPend(s, i); return `<tr><td class="text-sm">${esc(it.desc)}</td><td class="text-right">${p}</td><td><input class="inp text-right" type="number" inputmode="decimal" min="0" max="${p}" data-sr-ok="${i}" value="${p}" ${p ? '' : 'disabled'}></td><td><input class="inp text-right" type="number" inputmode="decimal" min="0" max="${p}" data-sr-mer="${i}" value="0" ${p ? '' : 'disabled'}></td></tr>`; }).join('')}</tbody></table></div>
+    <label class="block"><span class="lbl">Observaciones de la recepción</span><textarea class="inp" id="sr_nota" rows="2" placeholder="Acabado correcto, 2 piezas con escurrimiento, se regresan a retoque…"></textarea></label>
+    <div class="text-[11px] text-slate-500">Las piezas que regresan bien vuelven al inventario. La merma queda registrada y no regresa. Lo que quede pendiente sigue abierto en la nota.</div>
+  </div><div class="modal-foot"><button class="btn" data-act="sal-open" data-id="${s.id}">Cancelar</button><button class="btn btn-primary" data-act="sal-recibir-go" data-id="${s.id}">${ic('check')}Guardar recepción</button></div>`, 'lg');
+}
+function salRecibirGo(id) {
+  const s = getRec('salidas', id); if (!s) return;
+  const items = (s.items || []).map((it, i) => { const p = salPend(s, i); const ok = Math.min(p, Math.max(0, num(($(`[data-sr-ok="${i}"]`) || {}).value))); const mer = Math.min(p - ok, Math.max(0, num(($(`[data-sr-mer="${i}"]`) || {}).value))); return { i, cant: ok, merma: mer }; }).filter(x => x.cant || x.merma);
+  if (!items.length) { toast('Escribe cuántas piezas regresan', 'error'); return; }
+  const rec = { fecha: $('#sr_fecha').value || today(), recibe: $('#sr_recibe').value.trim(), nota: $('#sr_nota').value.trim(), items, at: Date.now() };
+  if (s.invAplicado) items.forEach(x => { const it = s.items[x.i]; const a = getRec('catalogo', it.articuloId); if (a && !a.sobrePedido && a.tipo !== 'Servicio' && x.cant) invMov(a.id, x.cant, 'Regreso de proceso externo', { ref: s.folio, salidaId: s.id }, `${s.proceso} · ${s.destino}`); });
+  const next = { ...s, recepciones: [...(s.recepciones || []), rec] };
+  const pend = salPendTot(next);
+  const totMer = items.reduce((t, x) => t + x.merma, 0);
+  upsert('salidas', { id: s.id, recepciones: next.recepciones, estado: pend ? 'Regreso parcial' : 'Recibida', ...(pend ? {} : { recibidaEn: rec.fecha }), bitacora:[...(s.bitacora || []), { texto:`Recepción: ${items.reduce((t, x) => t + x.cant, 0)} pzas bien${totMer ? `, ${totMer} merma` : ''}${pend ? `, quedan ${pend}` : ', completa'}`, at:Date.now(), device:deviceLabel() }] }, { silent:true });
+  const p = getRec('proyectos', s.proyectoId);
+  if (p) upsert('proyectos', { id:p.id, bitacora:[...(p.bitacora || []), { texto:`Regreso de ${s.proceso} (${s.folio}): ${items.reduce((t, x) => t + x.cant, 0)} pzas${totMer ? ` · merma ${totMer}` : ''}${pend ? ` · pendientes ${pend}` : ' · completa'}`, at:Date.now(), device:deviceLabel() }] }, { silent:true });
+  render(); toast(pend ? `Recepción parcial · quedan ${pend}` : 'Mercancía recibida completa', 'ok'); openSalida(s.id);
+}
+function salCancel(id) {
+  const s = getRec('salidas', id); if (!s) return;
+  if (!confirm(`¿Cancelar ${s.folio}? Las piezas que no han regresado vuelven al inventario.`)) return;
+  salInvRevert(s, 'Cancelación de nota de salida');
+  upsert('salidas', { id: s.id, estado:'Cancelada', bitacora:[...(s.bitacora || []), { texto:'Nota cancelada', at:Date.now(), device:deviceLabel() }] }, { silent:true });
+  render(); openSalida(s.id);
+}
+function salWaMsg(s) {
+  const pr = getRec('proyectos', s.proyectoId);
+  return `Hola${s.contacto ? ' ' + s.contacto.split(/[·,\d]/)[0].trim() : ''}, te comparto la nota de salida ${s.folio} de ${brDatos().empresa}.\nProceso: ${s.proceso}\n${(s.items || []).map(it => `• ${num(it.cant)} ${it.unidad || 'pza'} · ${it.desc}${it.nota ? ' (' + it.nota + ')' : ''}`).join('\n')}${s.notas ? `\nInstrucciones: ${s.notas}` : ''}${s.regreso ? `\nRegreso solicitado: ${fmtDate(s.regreso)}` : ''}${pr ? `\nReferencia: ${pr.folio}` : ''}\n¿Me confirmas de recibido? Gracias.`;
+}
+
+/* ---------- Impresión con la papelería ---------- */
+function salPrint(id) {
+  const s = getRec('salidas', id); if (!s) return; const pr = getRec('proyectos', s.proyectoId); const D = brDatos();
+  const tot = (s.items || []).reduce((t, it) => t + num(it.cant), 0);
+  const body = `
+    <div class="panel grid2">
+      <div><div class="lbl">Entrega a</div><div class="val">${esc(s.destino)}</div>${s.contacto ? `<div class="nota">${esc(s.contacto)}</div>` : ''}${s.direccion ? `<div class="nota">${esc(s.direccion)}</div>` : ''}</div>
+      <div><div class="lbl">Proceso solicitado</div><div class="val">${esc(s.proceso)}</div>${pr ? `<div class="nota">Proyecto ${esc(pr.folio)} · ${esc(pr.nombre)}</div>` : ''}<div class="nota">Regreso solicitado: ${s.regreso ? fmtDate(s.regreso) : 'por confirmar'}</div></div>
+    </div>
+    <table class="t"><thead><tr><th style="width:7%">#</th><th>Descripción</th><th class="r">Cantidad</th><th>Unidad</th><th>Observaciones</th></tr></thead><tbody>
+    ${(s.items || []).map((it, i) => `<tr><td class="num">${String(i + 1).padStart(2, '0')}</td><td>${esc(it.desc)}</td><td class="r num">${num(it.cant)}</td><td>${esc(it.unidad || 'pza')}</td><td>${esc(it.nota || '')}</td></tr>`).join('')}
+    <tr class="total"><td colspan="2" class="r"><b>Total de piezas</b></td><td class="r"><b>${tot}</b></td><td colspan="2"></td></tr></tbody></table>
+    ${s.notas ? `<h2>Instrucciones del proceso</h2><div class="nota" style="font-size:10pt">${esc(s.notas)}</div>` : ''}
+    <div class="panel" style="margin-top:5mm"><div class="lbl">Condiciones</div><div class="nota">${esc(salCondDef())}</div></div>
+    <div class="grid2" style="font-size:9pt"><div><span class="lbl">Entrega (taller):</span> ${esc(s.entrega || '')}</div><div><span class="lbl">Transporta:</span> ${esc(s.transporta || '')}</div></div>
+    <div class="firmas"><div>Entrega · ${esc(D.empresa)}<br><span class="nota">Nombre, firma, fecha y hora</span></div><div>Transporta<br><span class="nota">Nombre y firma</span></div><div>Recibe · ${esc(s.destino)}<br><span class="nota">Nombre, firma, fecha y hora</span></div></div>
+    <p class="nota" style="text-align:center;margin-top:6mm">Original para el proveedor · Copia firmada para el taller</p>`;
+  brOpen(brDoc({ title: `${s.folio} · Nota de salida`, kicker: 'Nota de salida de mercancía · proceso externo', h1: `${s.proceso} · ${s.destino}`.slice(0, 80), folio: [s.folio, `Fecha de salida: ${fmtDate(s.fecha)}`], body, extraCss: '.firmas{gap:8mm}.firmas div{font-size:8.5pt}' }));
+}
+function salRecPrint(id, n) {
+  const s = getRec('salidas', id); const r = s && (s.recepciones || [])[n]; if (!r) return;
+  const body = `<div class="panel grid2"><div><div class="lbl">Regresa de</div><div class="val">${esc(s.destino)}</div></div><div><div class="lbl">Proceso</div><div class="val">${esc(s.proceso)}</div><div class="nota">Nota de salida ${esc(s.folio)} del ${fmtDate(s.fecha)}</div></div></div>
+    <table class="t"><thead><tr><th>Descripción</th><th class="r">Salió</th><th class="r">Regresa bien</th><th class="r">Merma / daño</th></tr></thead><tbody>
+    ${r.items.map(x => { const it = s.items[x.i]; return `<tr><td>${esc(it.desc)}</td><td class="r num">${num(it.cant)}</td><td class="r num">${num(x.cant)}</td><td class="r num">${num(x.merma) || '—'}</td></tr>`; }).join('')}</tbody></table>
+    ${r.nota ? `<div class="panel"><div class="lbl">Observaciones</div><div class="nota">${esc(r.nota)}</div></div>` : ''}
+    <div class="firmas"><div>Entrega · ${esc(s.destino)}</div><div>Recibe · ${esc(r.recibe || brDatos().empresa)}</div></div>`;
+  brOpen(brDoc({ title: `${s.folio} · Recepción`, kicker: 'Comprobante de regreso de proceso externo', h1: `Regreso · ${s.proceso}`, folio: [`${s.folio}-R${n + 1}`, `Fecha: ${fmtDate(r.fecha)}`], body }));
+}
+
+/* ---------- Manejadores ---------- */
+Object.assign(H, {
+  'sal-new': () => openSalidaForm(null),
+  'sal-new-proj': el => openSalidaForm(null, { proyectoId: el.dataset.pid }),
+  'sal-open': el => openSalida(el.dataset.id),
+  'sal-edit': el => openSalidaForm(el.dataset.id),
+  'sal-save': () => salSave(),
+  'sal-row-add': () => { const box = document.getElementById('salRows'); if (box) box.insertAdjacentHTML('beforeend', salRow({})); },
+  'sal-row-del': el => { const rows = document.querySelectorAll('#salRows .sal-row'); if (rows.length > 1) el.closest('.sal-row').remove(); else el.closest('.sal-row').querySelectorAll('input').forEach(i => { i.value = i.dataset.si === 'unidad' ? 'pza' : ''; }); },
+  'sal-print': el => salPrint(el.dataset.id),
+  'sal-rec-print': el => salRecPrint(el.dataset.id, num(el.dataset.n)),
+  'sal-recibir': el => openSalidaRecibir(el.dataset.id),
+  'sal-recibir-go': el => salRecibirGo(el.dataset.id),
+  'sal-estado': el => { const s = getRec('salidas', el.dataset.id); if (!s) return; upsert('salidas', { id: s.id, estado: el.dataset.v, bitacora: [...(s.bitacora || []), { texto: 'Estado: ' + el.dataset.v, at: Date.now(), device: deviceLabel() }] }, { silent:true }); render(); openSalida(s.id); },
+  'sal-cancel': el => salCancel(el.dataset.id),
+  'sal-del': el => { const s = getRec('salidas', el.dataset.id); if (s && confirm(`¿Eliminar ${s.folio}? El historial de inventario se conserva.`)) { removeRec('salidas', s.id); closeModal(); render(); } },
+  'sal-dup': el => { const s = getRec('salidas', el.dataset.id); if (!s) return; closeModal(); openSalidaForm(null, { destino: s.destino, contacto: s.contacto, direccion: s.direccion, proceso: s.proceso, proyectoId: s.proyectoId, notas: s.notas, transporta: s.transporta, costo: s.costo, items: (s.items || []).map(i => ({ ...i })) }); },
+  'sal-wa': el => { const s = getRec('salidas', el.dataset.id); if (!s) return; const tel = String(s.contacto || '').replace(/[^\d]/g, ''); const t = encodeURIComponent(salWaMsg(s)); window.open(tel.length >= 10 ? `https://wa.me/${waNumber(tel.slice(-10))}?text=${t}` : `https://wa.me/?text=${t}`, '_blank', 'noopener'); },
+  'sal-compra': el => { const s = getRec('salidas', el.dataset.id); if (!s) return; ui.salCompraFor = s.id; openCompraForm(null, { proveedor: s.destino, concepto: `${s.proceso} · nota de salida ${s.folio} (${salPendTot(s) || (s.items || []).reduce((t, i) => t + num(i.cant), 0)} pzas)`, monto: s.costo || '', categoria: 'Servicios', estado: 'Solicitada', ...(s.proyectoId ? { proyectoId: s.proyectoId } : {}) }); },
+  'sal-config': () => { formCtx = null; openModal(`${modalHead('Condiciones de la nota de salida', 'Aparecen impresas en cada nota')}<div class="modal-body"><textarea class="inp" id="salCond" rows="7">${esc(salCondDef())}</textarea></div><div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="sal-config-save">${ic('check')}Guardar</button></div>`, 'lg'); },
+  'sal-config-save': () => { updateSettings({ salidas: { ...(db.settings.salidas || {}), condiciones: document.getElementById('salCond').value.trim() } }); closeModal(); toast('Condiciones guardadas', 'ok'); },
+  'dp-new': el => openDocProy(null, el.dataset.tipo, el.dataset.pid),
+  'dp-edit': el => openDocProy(el.dataset.id),
+  'dp-save': () => dpSave(),
+  'dp-print': el => dpPrint(el.dataset.id),
+  'dp-wa': el => dpWa(el.dataset.id),
+  'dp-del': el => { const d = getRec('docsProy', el.dataset.id); if (d && confirm(`¿Eliminar ${d.folio}? Si es una remisión, sus piezas vuelven a contar como pendientes.`)) { removeRec('docsProy', d.id); render(); openExpediente(d.proyectoId); } }
+});
+
+/* =====================================================================
+   DOCUMENTOS POR PROYECTO v1.9 · Remisión / nota de entrega (parcial o
+   total, con acumulado y saldo), Informe de avance, Acta de entrega-
+   recepción y Orden de trabajo. Mismo formato de papelería que Hebillas JA.
+   ===================================================================== */
+const DP_TIPOS = {
+  remision: { l:'Remisión / nota de entrega', pre:'R', icon:'truck', kick:'Remisión · nota de entrega', color:'#0d9488' },
+  informe:  { l:'Informe de avance', pre:'IA', icon:'chart-line', kick:'Informe de avance', color:'#2563eb' },
+  acta:     { l:'Acta de entrega-recepción', pre:'AE', icon:'file-check', kick:'Acta de entrega-recepción', color:'#15803d' },
+  ot:       { l:'Orden de trabajo (taller)', pre:'OT', icon:'clipboard-list', kick:'Orden de trabajo', color:'#ea580c' }
+};
+const dpOf = (pid, tipo) => list('docsProy').filter(d => d.proyectoId === pid && (!tipo || d.tipo === tipo)).sort((a, b) => String(a.folio).localeCompare(String(b.folio)));
+function dpFolio(p, tipo) {
+  const pre = DP_TIPOS[tipo].pre; const n = dpOf(p.id, tipo).map(d => parseInt(String(d.folio).split('-' + pre).pop(), 10) || 0);
+  return `${p.folio || 'PRY'}-${pre}${String((n.length ? Math.max(...n) : 0) + 1).padStart(2, '0')}`;
+}
+/* Partidas base del proyecto: de la cotización vinculada, o el proyecto como una sola partida */
+function dpBase(p) {
+  const c = getRec('cotizaciones', p.cotizacionId);
+  const parts = c && (c.partidas || []).filter(x => x.desc && num(x.cant) > 0);
+  if (parts && parts.length) return parts.map((x, i) => ({ ref: 'c' + i, desc: x.desc, cant: num(x.cant), pu: num(x.pu), unidad: 'pza' }));
+  return [{ ref: 'p', desc: p.nombre, cant: num(p.cantidad) || 1, pu: num(p.cantidad) ? num(p.importe) / num(p.cantidad) : num(p.importe), unidad: 'pza' }];
+}
+const dpEntregado = (pid, ref, exceptId) => dpOf(pid, 'remision').filter(d => d.id !== exceptId && d.estado !== 'Cancelada').reduce((t, d) => t + (d.items || []).filter(i => i.ref === ref).reduce((s, i) => s + num(i.cant), 0), 0);
+function dpResumen(p) {
+  return dpBase(p).map(b => { const e = dpEntregado(p.id, b.ref); return { ...b, entregado: e, pendiente: Math.max(0, b.cant - e) }; });
+}
+
+/* ---------- Panel en el expediente ---------- */
+function dpPanel(p) {
+  const docs = dpOf(p.id); const res = dpResumen(p);
+  const totC = res.reduce((t, r) => t + r.cant, 0), totE = res.reduce((t, r) => t + Math.min(r.cant, r.entregado), 0);
+  const sal = list('salidas').filter(s => s.proyectoId === p.id);
+  return `<div><div class="flex items-center justify-between gap-2 mb-2 flex-wrap"><div class="font-bold">Remisiones, informes y documentos</div>
+      <div class="flex flex-wrap gap-1">${Object.entries(DP_TIPOS).map(([k, t]) => `<button class="btn btn-sm" data-act="dp-new" data-tipo="${k}" data-pid="${p.id}">${ic(t.icon)}${k === 'remision' ? 'Remisión' : k === 'informe' ? 'Informe' : k === 'acta' ? 'Acta' : 'Orden de trabajo'}</button>`).join('')}<button class="btn btn-sm" data-act="sal-new-proj" data-pid="${p.id}">${ic('arrow-up-from-line')}Salida a proceso externo</button></div></div>
+    <div class="rounded-xl bg-slate-50 p-3 mb-2"><div class="flex justify-between text-sm"><span>Entregado al cliente</span><b>${totE} de ${totC} pzas</b></div><div class="h-2 rounded-full bg-slate-200 mt-1 overflow-hidden"><div class="h-full bg-teal-600" style="width:${totC ? Math.round(totE / totC * 100) : 0}%"></div></div></div>
+    ${docs.length || sal.length ? `<div class="space-y-2">${docs.slice().reverse().map(d => `<div class="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2"><button class="flex-1 min-w-0 text-left" data-act="dp-edit" data-id="${d.id}"><div class="text-sm font-semibold truncate">${esc(d.folio)} · ${esc(DP_TIPOS[d.tipo].l)}</div><div class="text-[11px] text-slate-500">${fmtDate(d.fecha)}${d.tipo === 'remision' ? ` · ${(d.items || []).reduce((t, i) => t + num(i.cant), 0)} pzas${d.recibe ? ' · recibió ' + esc(d.recibe) : ''}` : ''}${d.tipo === 'informe' ? ` · avance ${num(d.avance)}%` : ''}${d.estado === 'Cancelada' ? ' · cancelada' : ''}</div></button>
+        <button class="btn btn-ghost btn-sm" data-act="dp-print" data-id="${d.id}" aria-label="Imprimir">${ic('printer')}</button>${d.tipo !== 'ot' ? `<button class="btn btn-ghost btn-sm" data-act="dp-wa" data-id="${d.id}" aria-label="WhatsApp">${ic('message-circle')}</button>` : ''}</div>`).join('')}
+      ${sal.map(s => `<button class="w-full text-left flex justify-between items-center rounded-xl border border-dashed border-slate-300 px-3 py-2" data-act="sal-open" data-id="${s.id}"><span class="text-sm">${esc(s.folio)} · ${esc(s.proceso)} con ${esc(s.destino)}</span>${badge(s.estado, SAL_COLOR[s.estado])}</button>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin documentos. Genera una remisión cada vez que entregues piezas; el sistema lleva el acumulado y el saldo.</div>'}</div>`;
+}
+
+/* ---------- Formulario ---------- */
+function openDocProy(id, tipo, pid) {
+  const d = id ? getRec('docsProy', id) : null;
+  const p = getRec('proyectos', d ? d.proyectoId : pid); if (!p) return;
+  tipo = d ? d.tipo : tipo; const T = DP_TIPOS[tipo]; const cli = getRec('clientes', p.clienteId);
+  ui.dpEdit = { id: d ? d.id : null, tipo, pid: p.id };
+  formCtx = null;
+  const v = d || { fecha: today(), recibe: cli ? cli.nombre : '', lugar: cli && cli.direccion || '', avance: num(p.avance), etapa: p.etapa, responsable: p.responsable || db.settings.usuario || '', entrega: db.settings.usuario || '', instrucciones: p.notas || '', materiales: p.materiales || '', fechaEntrega: p.fechaEntrega || '', conformidad:'Recibido de conformidad', garantia: (db.settings.docsProy || {}).garantia || 'Garantía de 6 meses contra defectos de fabricación en condiciones normales de uso. No cubre golpes, humedad, exposición directa al sol ni modificaciones hechas por terceros.', mostrarPrecios:false, mostrarPagos:true };
+  const inp = (k, l, attrs = '') => `<label class="block"><span class="lbl">${l}</span><input class="inp" id="dp_${k}" value="${esc(v[k] ?? '')}" ${attrs}></label>`;
+  const ta = (k, l, ph = '', rows = 3) => `<label class="block sm:col-span-2"><span class="lbl">${l}</span><textarea class="inp" id="dp_${k}" rows="${rows}" placeholder="${esc(ph)}">${esc(v[k] || '')}</textarea></label>`;
+  const chk = (k, l) => `<label class="flex items-center gap-2 text-sm"><input type="checkbox" id="dp_${k}" ${v[k] ? 'checked' : ''}> ${l}</label>`;
+  let body = '';
+  if (tipo === 'remision') {
+    const res = dpBase(p).map(b => { const e = dpEntregado(p.id, b.ref, d && d.id); const cur = d ? ((d.items || []).find(i => i.ref === b.ref) || {}).cant : Math.max(0, b.cant - e); return { ...b, prev: e, pend: Math.max(0, b.cant - e), cur: num(cur) }; });
+    body = `<div class="grid sm:grid-cols-2 gap-3">${inp('fecha', 'Fecha', 'type="date"')}${inp('recibe', 'Recibe (nombre)')}${inp('cargo', 'Cargo / área de quien recibe')}${inp('lugar', 'Lugar de entrega')}${inp('entrega', 'Entrega (del taller)')}${inp('transporte', 'Transporte / paquetería / guía')}${inp('oc', 'OC o referencia del cliente', `placeholder="${esc(p.referencia || '')}"`)}</div>
+      <div><div class="lbl">Partidas que se entregan</div><div class="scroll-x"><table class="tbl"><thead><tr><th>Descripción</th><th class="text-right">Total</th><th class="text-right">Ya entregado</th><th class="text-right w-28">Entrega hoy</th></tr></thead><tbody>
+        ${res.map(r => `<tr><td class="text-sm">${esc(r.desc)}</td><td class="text-right">${r.cant}</td><td class="text-right">${r.prev}</td><td><input class="inp text-right" type="number" inputmode="decimal" min="0" data-dp-ref="${r.ref}" value="${r.cur}"></td></tr>`).join('')}</tbody></table></div>
+        <div class="text-[11px] text-slate-500 mt-1">Las partidas salen de la cotización vinculada. Deja en 0 lo que no se entrega en esta remisión; el resto queda como saldo pendiente.</div></div>
+      <div class="grid sm:grid-cols-2 gap-3"><label class="block"><span class="lbl">Conformidad</span><select class="inp" id="dp_conformidad">${optionsHTML(['Recibido de conformidad', 'Recibido con observaciones', 'Pendiente de revisión'], v.conformidad)}</select></label><div class="space-y-1 pt-5">${chk('mostrarPrecios', 'Mostrar precios e importes (remisión valorizada)')}</div>${ta('obs', 'Observaciones', 'Empaque, estado de las piezas, faltantes, instrucciones de cuidado…', 2)}</div>`;
+  } else if (tipo === 'informe') {
+    body = `<div class="grid sm:grid-cols-2 gap-3">${inp('fecha', 'Fecha', 'type="date"')}${inp('periodo', 'Periodo que cubre', 'placeholder="Ej. 1 al 7 de diciembre"')}
+      <label class="block"><span class="lbl">Etapa</span><select class="inp" id="dp_etapa">${optionsHTML(ETAPAS, v.etapa)}</select></label>${inp('avance', 'Avance %', 'type="number" min="0" max="100"')}
+      ${ta('realizado', 'Trabajos realizados', 'Corte CNC de 40 piezas, lijado y sellado, prueba de ensamble…', 4)}${ta('siguiente', 'Siguientes pasos', 'Barniz final, grabado láser de logotipo, empaque…')}${ta('incidencias', 'Incidencias o decisiones pendientes del cliente', 'Aprobar tono de tinta, confirmar dirección de entrega…', 2)}
+      <div class="space-y-1">${chk('mostrarPagos', 'Incluir resumen de pagos (cobrado y saldo)')}${chk('actualizar', 'Actualizar etapa y avance del proyecto con estos datos')}</div></div>`;
+  } else if (tipo === 'acta') {
+    body = `<div class="grid sm:grid-cols-2 gap-3">${inp('fecha', 'Fecha', 'type="date"')}${inp('lugar', 'Lugar')}${inp('recibe', 'Recibe (nombre)')}${inp('cargo', 'Cargo')}${inp('entrega', 'Entrega (del taller)')}
+      <label class="block"><span class="lbl">Conformidad</span><select class="inp" id="dp_conformidad">${optionsHTML(['Recibido de conformidad', 'Recibido con observaciones'], v.conformidad)}</select></label>
+      ${ta('obs', 'Observaciones', '', 2)}${ta('garantia', 'Garantía y cuidados', '', 3)}
+      <div class="space-y-1">${chk('mostrarPagos', 'Incluir resumen de pagos')}${chk('cerrar', 'Marcar el proyecto como Entregado (100%)')}</div></div>
+      <div class="text-[11px] text-slate-500">El acta incluye la relación de todas las remisiones del proyecto y lo entregado contra lo cotizado.</div>`;
+  } else {
+    body = `<div class="grid sm:grid-cols-2 gap-3">${inp('fecha', 'Fecha de emisión', 'type="date"')}${inp('fechaEntrega', 'Fecha compromiso', 'type="date"')}${inp('responsable', 'Responsable en taller')}
+      <label class="block"><span class="lbl">Prioridad</span><select class="inp" id="dp_prioridad">${optionsHTML(['Normal', 'Alta', 'Urgente'], v.prioridad || 'Normal')}</select></label>
+      ${inp('maquinas', 'Máquinas / procesos', `placeholder="${esc(p.proceso || 'Router CNC, láser CO₂, carpintería…')}"`)}${inp('materiales', 'Materiales')}
+      ${ta('instrucciones', 'Especificaciones e instrucciones', 'Medidas, tolerancias, archivo de corte, acabado, empaque…', 4)}${ta('checklist', 'Lista de verificación (una por línea)', 'Revisar medidas contra plano\nProbar ensamble\nFoto antes de empacar', 3)}</div>`;
+  }
+  openModal(`${modalHead(d ? `${d.folio} · ${T.l}` : `Nuevo: ${T.l}`, `${p.folio} · ${p.nombre}`)}
+    <div class="modal-body space-y-4">${body}</div>
+    <div class="modal-foot">${d ? `<button class="btn btn-danger mr-auto" data-act="dp-del" data-id="${d.id}">${ic('trash-2')}Eliminar</button>` : ''}<button class="btn" data-act="open-proyecto" data-id="${p.id}">Volver</button><button class="btn btn-primary" data-act="dp-save">${ic('printer')}Guardar e imprimir</button></div>`, 'xl');
+}
+function dpSave() {
+  const ctx = ui.dpEdit; if (!ctx) return; const p = getRec('proyectos', ctx.pid); if (!p) return;
+  const g = k => { const el = document.getElementById('dp_' + k); return !el ? undefined : el.type === 'checkbox' ? el.checked : el.value.trim(); };
+  const keys = ['fecha', 'recibe', 'cargo', 'lugar', 'entrega', 'transporte', 'oc', 'conformidad', 'mostrarPrecios', 'obs', 'periodo', 'etapa', 'avance', 'realizado', 'siguiente', 'incidencias', 'mostrarPagos', 'garantia', 'fechaEntrega', 'responsable', 'prioridad', 'maquinas', 'materiales', 'instrucciones', 'checklist'];
+  const rec = { proyectoId: p.id, tipo: ctx.tipo }; keys.forEach(k => { const x = g(k); if (x !== undefined) rec[k] = x; });
+  if (!isYMD(rec.fecha)) rec.fecha = today();
+  if (ctx.tipo === 'remision') {
+    const base = dpBase(p);
+    rec.items = [...document.querySelectorAll('[data-dp-ref]')].map(el => { const b = base.find(x => x.ref === el.dataset.dpRef) || {}; return { ref: el.dataset.dpRef, desc: b.desc, cant: Math.max(0, num(el.value)), pu: b.pu, unidad: b.unidad }; }).filter(i => i.cant > 0);
+    if (!rec.items.length) { toast('Escribe cuántas piezas se entregan', 'error'); return; }
+    if (!rec.recibe) { toast('Escribe quién recibe', 'error'); document.getElementById('dp_recibe').focus(); return; }
+  }
+  if (ctx.tipo === 'informe') rec.avance = Math.max(0, Math.min(100, num(rec.avance)));
+  if (ctx.tipo === 'acta') updateSettings({ docsProy: { ...(db.settings.docsProy || {}), garantia: rec.garantia } });
+  const isNew = !ctx.id;
+  if (isNew) rec.folio = dpFolio(p, ctx.tipo);
+  const id = upsert('docsProy', ctx.id ? { id: ctx.id, ...rec } : rec, { silent:true });
+  const d = getRec('docsProy', id);
+  const patch = {};
+  if (ctx.tipo === 'informe' && g('actualizar')) { patch.etapa = rec.etapa; patch.avance = rec.avance; }
+  if (ctx.tipo === 'acta' && g('cerrar')) { patch.etapa = 'Entregado'; patch.avance = 100; }
+  if (ctx.tipo === 'remision' && isNew) { const pend = dpResumen(p).reduce((t, r) => t + r.pendiente, 0); if (!pend && ETAPAS.indexOf(p.etapa) < ETAPAS.indexOf('Listo para entregar')) patch.etapa = 'Listo para entregar'; }
+  const txt = ctx.tipo === 'remision' ? `Remisión ${d.folio}: ${d.items.reduce((t, i) => t + i.cant, 0)} pzas entregadas a ${d.recibe}` : `${DP_TIPOS[ctx.tipo].l} ${d.folio}${ctx.tipo === 'informe' ? ` (${d.avance}%)` : ''}`;
+  upsert('proyectos', { id: p.id, ...patch, ...(isNew ? { bitacora: [...(p.bitacora || []), { texto: txt + ' · documento generado', at: Date.now(), device: deviceLabel() }] } : {}) }, { silent:true });
+  render(); toast(isNew ? `${d.folio} generado` : 'Documento actualizado', 'ok');
+  dpPrint(id); openExpediente(p.id);
+}
+
+/* ---------- Impresión ---------- */
+function dpPagos(p) { const tot = projTotal(p), paid = projPaid(p.id); return `<div class="panel grid2"><div><div class="lbl">Total del proyecto</div><div class="val num">${money2(tot)}</div></div><div><div class="lbl">Cobrado / saldo</div><div class="val num">${money2(paid)} · saldo ${money2(Math.max(0, tot - paid))}</div></div></div>`; }
+function dpPrint(id) {
+  const d = getRec('docsProy', id); if (!d) return; const p = getRec('proyectos', d.proyectoId); if (!p) return;
+  const D = brDatos(); const T = DP_TIPOS[d.tipo]; const cli = getRec('clientes', p.clienteId);
+  const cab = `<div class="panel grid2"><div><div class="lbl">Cliente</div><div class="val">${esc(clientName(p))}</div>${cli && cli.telefono ? `<div class="nota">${esc(cli.telefono)}</div>` : ''}${d.lugar ? `<div class="nota">${esc(d.lugar)}</div>` : ''}</div><div><div class="lbl">Proyecto</div><div class="val">${esc(p.folio)} · ${esc(p.nombre)}</div>${(d.oc || p.referencia) ? `<div class="nota">Referencia / OC: ${esc(d.oc || p.referencia)}</div>` : ''}</div></div>`;
+  let body = '', h1 = p.nombre;
+  if (d.tipo === 'remision') {
+    const val = d.mostrarPrecios; let tot = 0;
+    const rows = (d.items || []).map((it, i) => { const acum = dpOf(p.id, 'remision').filter(x => x.estado !== 'Cancelada' && String(x.folio) <= String(d.folio)).reduce((t, x) => t + (x.items || []).filter(y => y.ref === it.ref).reduce((s, y) => s + num(y.cant), 0), 0); const b = dpBase(p).find(x => x.ref === it.ref) || { cant: it.cant }; const imp = num(it.cant) * num(it.pu); tot += imp;
+      return `<tr><td class="num">${String(i + 1).padStart(2, '0')}</td><td>${esc(it.desc)}</td><td class="r num"><b>${num(it.cant)}</b></td><td class="r num">${acum} / ${num(b.cant)}</td><td class="r num">${Math.max(0, num(b.cant) - acum)}</td>${val ? `<td class="r num">${money2(it.pu)}</td><td class="r num">${money2(imp)}</td>` : ''}</tr>`; }).join('');
+    body = `${cab}<table class="t"><thead><tr><th style="width:6%">#</th><th>Descripción</th><th class="r">Entrega</th><th class="r">Acumulado</th><th class="r">Saldo</th>${val ? '<th class="r">P. unit.</th><th class="r">Importe</th>' : ''}</tr></thead><tbody>${rows}
+      ${val ? `<tr class="total"><td colspan="6" class="r"><b>Importe de esta remisión (sin IVA)</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${money2(tot)}</span></td></tr>` : `<tr class="total"><td colspan="2" class="r"><b>Piezas entregadas</b></td><td class="r"><b>${(d.items || []).reduce((t, i) => t + num(i.cant), 0)}</b></td><td colspan="2"></td></tr>`}</tbody></table>
+      <div class="grid2" style="font-size:9pt;margin-bottom:3mm"><div><span class="lbl">Conformidad:</span> ${esc(d.conformidad || '')}</div><div><span class="lbl">Transporte:</span> ${esc(d.transporte || 'Entrega directa')}</div></div>
+      ${d.obs ? `<div class="panel"><div class="lbl">Observaciones</div><div class="nota">${esc(d.obs)}</div></div>` : ''}
+      <div class="nota">Revise la mercancía al recibirla. Cualquier faltante o daño debe anotarse en este documento antes de firmar.</div>
+      <div class="firmas"><div>Entrega · ${esc(d.entrega || D.empresa)}</div><div>Recibe · ${esc(d.recibe || '')}${d.cargo ? '<br><span class="nota">' + esc(d.cargo) + '</span>' : ''}<br><span class="nota">Nombre, firma y fecha</span></div></div>`;
+    h1 = `Entrega · ${p.nombre}`;
+  } else if (d.tipo === 'informe') {
+    const bar = `<div style="height:8px;border-radius:99px;background:${BR.arena};overflow:hidden;margin-top:2mm"><div style="height:100%;width:${num(d.avance)}%;background:${BR.ambar}"></div></div>`;
+    const res = dpResumen(p);
+    body = `${cab}<div class="panel grid2"><div><div class="lbl">Etapa</div><div class="val">${esc(d.etapa || p.etapa)}</div>${d.periodo ? `<div class="nota">Periodo: ${esc(d.periodo)}</div>` : ''}</div><div><div class="lbl">Avance general</div><div class="val num">${num(d.avance)} %</div>${bar}</div></div>
+      ${d.realizado ? `<h2>Trabajos realizados</h2><div class="nota" style="font-size:10pt">${esc(d.realizado)}</div>` : ''}
+      ${d.siguiente ? `<h2 style="margin-top:5mm">Siguientes pasos</h2><div class="nota" style="font-size:10pt">${esc(d.siguiente)}</div>` : ''}
+      ${d.incidencias ? `<div class="panel" style="margin-top:5mm"><div class="lbl">Pendientes del cliente / incidencias</div><div class="nota">${esc(d.incidencias)}</div></div>` : ''}
+      ${res.some(r => r.entregado) ? `<h2 style="margin-top:5mm">Entregas</h2><table class="t"><thead><tr><th>Partida</th><th class="r">Total</th><th class="r">Entregado</th><th class="r">Pendiente</th></tr></thead><tbody>${res.map(r => `<tr><td>${esc(r.desc)}</td><td class="r num">${r.cant}</td><td class="r num">${r.entregado}</td><td class="r num">${r.pendiente}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${d.mostrarPagos ? dpPagos(p) : ''}${p.fechaEntrega ? `<div class="nota">Fecha de entrega comprometida: ${fmtDate(p.fechaEntrega)}</div>` : ''}<p class="frase">${esc(D.gracias)}</p>`;
+    h1 = `Avance · ${p.nombre}`;
+  } else if (d.tipo === 'acta') {
+    const res = dpResumen(p); const rems = dpOf(p.id, 'remision').filter(x => x.estado !== 'Cancelada');
+    body = `${cab}<p style="font-size:10pt">Por medio de la presente, ${esc(d.recibe || '________________')}${d.cargo ? ', ' + esc(d.cargo) : ''}, en representación de ${esc(clientName(p))}, hace constar que recibe de ${esc(D.empresa)} los trabajos del proyecto <b>${esc(p.nombre)}</b> que se relacionan a continuación.</p>
+      <table class="t"><thead><tr><th>Partida</th><th class="r">Cotizado</th><th class="r">Entregado</th><th class="r">Diferencia</th></tr></thead><tbody>${res.map(r => `<tr><td>${esc(r.desc)}</td><td class="r num">${r.cant}</td><td class="r num">${r.entregado}</td><td class="r num">${r.entregado - r.cant || '—'}</td></tr>`).join('')}</tbody></table>
+      ${rems.length ? `<div class="nota" style="margin-bottom:4mm">Remisiones que integran esta entrega: ${rems.map(r => `${esc(r.folio)} (${fmtDate(r.fecha)})`).join(', ')}.</div>` : ''}
+      <div class="panel grid2"><div><div class="lbl">Conformidad</div><div class="val">${esc(d.conformidad || '')}</div></div><div><div class="lbl">Lugar y fecha</div><div class="val">${esc(d.lugar || '')} · ${fmtDate(d.fecha)}</div></div></div>
+      ${d.obs ? `<div class="panel"><div class="lbl">Observaciones</div><div class="nota">${esc(d.obs)}</div></div>` : ''}
+      ${d.mostrarPagos ? dpPagos(p) : ''}
+      ${d.garantia ? `<h2>Garantía y cuidados</h2><div class="nota">${esc(d.garantia)}</div>` : ''}
+      <div class="firmas"><div>Entrega · ${esc(d.entrega || D.empresa)}</div><div>Recibe de conformidad · ${esc(d.recibe || '')}<br><span class="nota">Nombre, firma y fecha</span></div></div>`;
+    h1 = `Entrega final · ${p.nombre}`;
+  } else {
+    const chk = String(d.checklist || '').split('\n').map(s => s.trim()).filter(Boolean);
+    body = `<div class="panel grid2"><div><div class="lbl">Proyecto</div><div class="val">${esc(p.folio)} · ${esc(p.nombre)}</div><div class="nota">Cliente: ${esc(clientName(p))}</div></div><div><div class="lbl">Compromiso</div><div class="val">${d.fechaEntrega ? fmtDate(d.fechaEntrega) : 'por definir'}</div><div class="nota">Prioridad ${esc(d.prioridad || 'Normal')} · Responsable ${esc(d.responsable || '')}</div></div></div>
+      <table class="t"><thead><tr><th style="width:6%">#</th><th>Pieza / partida</th><th class="r">Cantidad</th><th>Hecho</th></tr></thead><tbody>${dpBase(p).map((b, i) => `<tr><td class="num">${String(i + 1).padStart(2, '0')}</td><td>${esc(b.desc)}</td><td class="r num">${b.cant}</td><td>☐</td></tr>`).join('')}</tbody></table>
+      <div class="panel grid2"><div><div class="lbl">Máquinas / procesos</div><div class="nota">${esc(d.maquinas || p.proceso || '')}</div></div><div><div class="lbl">Materiales</div><div class="nota">${esc(d.materiales || '')}</div></div></div>
+      ${d.instrucciones ? `<h2>Especificaciones</h2><div class="nota" style="font-size:10pt">${esc(d.instrucciones)}</div>` : ''}
+      ${chk.length ? `<h2 style="margin-top:5mm">Verificación</h2><div style="font-size:10pt">${chk.map(c => `<div>☐ ${esc(c)}</div>`).join('')}</div>` : ''}
+      <div class="firmas"><div>Elaboró</div><div>Fabricó</div><div>Revisó calidad</div></div>`;
+    h1 = `OT · ${p.nombre}`;
+  }
+  brOpen(brDoc({ title: `${d.folio} · ${T.l}`, kicker: T.kick, h1: h1.slice(0, 80), folio: [d.folio, `Fecha: ${fmtDate(d.fecha)}`], body, dot: d.tipo !== 'informe' }));
+}
+function dpWa(id) {
+  const d = getRec('docsProy', id); const p = d && getRec('proyectos', d.proyectoId); if (!p) return; const cli = getRec('clientes', p.clienteId);
+  let t = `Hola${cli ? ' ' + cli.nombre : ''}, `;
+  if (d.tipo === 'remision') t += `te comparto la remisión ${d.folio} de "${p.nombre}":\n${(d.items || []).map(i => `• ${num(i.cant)} · ${i.desc}`).join('\n')}\nSaldo pendiente: ${dpResumen(p).reduce((s, r) => s + r.pendiente, 0)} pzas.`;
+  else if (d.tipo === 'informe') t += `te comparto el avance de "${p.nombre}" (${p.folio}): ${d.etapa || p.etapa}, ${num(d.avance)}%.${d.realizado ? `\nRealizado: ${d.realizado}` : ''}${d.siguiente ? `\nSiguiente: ${d.siguiente}` : ''}${d.incidencias ? `\nNecesitamos de tu parte: ${d.incidencias}` : ''}`;
+  else t += `te comparto el acta de entrega ${d.folio} del proyecto "${p.nombre}". Gracias por tu confianza.`;
+  const url = cli && cli.telefono ? `https://wa.me/${waNumber(cli.telefono)}?text=${encodeURIComponent(t)}` : `https://wa.me/?text=${encodeURIComponent(t)}`;
+  window.open(url, '_blank', 'noopener');
+}
+
 </script>
 </body>
 </html>
