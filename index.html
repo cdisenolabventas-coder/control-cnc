@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.9.2';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -552,7 +552,7 @@ const Sync = (() => {
   /* Reintento silencioso de sesión en el primer clic del usuario (gesto válido para la ventana de Google). */
   function trySilentOnGesture() {
     if (hasToken() || !cfg.clientId || !st.everConnected || !navigator.onLine || location.protocol === 'file:') return;
-    if (Date.now() - lastSilentTry < 120000) return;
+    if (Date.now() - lastSilentTry < 600000) return;
     lastSilentTry = Date.now();
     if (gisReady()) { initClient(); try { pendingToken = null; tokenClient.requestAccessToken({ prompt: '' }); } catch (e) {} }
   }
@@ -1058,7 +1058,7 @@ PAGES.finanzas = () => {
     <div class="grid lg:grid-cols-3 gap-5">
       <div class="lg:col-span-2 space-y-3">
         <div class="flex flex-wrap gap-2">${searchBox('finanzas', 'Buscar concepto, categoría o proyecto…')}<select data-f="tipo" id="f_tipo" class="inp !w-auto"><option value="">Tipo: todos</option><option value="ingreso" ${ui.f.tipo === 'ingreso' ? 'selected' : ''}>Ingresos</option><option value="egreso" ${ui.f.tipo === 'egreso' ? 'selected' : ''}>Egresos</option></select></div>
-        <div class="card !p-0 overflow-hidden">${filtered.length ? `<div class="divide-y divide-slate-100">${filtered.map(m => `<button class="w-full text-left flex items-center gap-3 px-4 py-3 hover:bg-slate-50" data-act="edit-mov" data-id="${m.id}"><div class="w-9 h-9 rounded-xl grid place-items-center shrink-0 ${m.tipo === 'ingreso' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}">${ic(m.tipo === 'ingreso' ? 'arrow-down-left' : 'arrow-up-right')}</div><div class="min-w-0 flex-1"><div class="font-semibold text-sm truncate">${esc(m.concepto || m.categoria)}</div><div class="text-[11px] text-slate-500 truncate">${fmtDateShort(m.fecha)} · ${esc(m.categoria || '')}${m.proyectoId ? ' · ' + esc(projLabel(m.proyectoId)) : ''}${(m.adjuntos || []).length ? ' · 📎' : ''}</div></div><div class="font-bold text-sm ${m.tipo === 'ingreso' ? 'text-green-700' : 'text-red-700'}">${m.tipo === 'ingreso' ? '+' : '−'}${money(m.monto)}</div></button>`).join('')}</div>` : emptyState('Sin movimientos en este mes.')}</div>
+        <div class="card !p-0 overflow-hidden">${filtered.length ? `<div class="divide-y divide-slate-100">${filtered.map(m => `<div class="flex items-center hover:bg-slate-50"><button class="flex-1 min-w-0 text-left flex items-center gap-3 px-4 py-3" data-act="edit-mov" data-id="${m.id}"><div class="w-9 h-9 rounded-xl grid place-items-center shrink-0 ${m.tipo === 'ingreso' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}">${ic(m.tipo === 'ingreso' ? 'arrow-down-left' : 'arrow-up-right')}</div><div class="min-w-0 flex-1"><div class="font-semibold text-sm truncate">${esc(m.concepto || m.categoria)}</div><div class="text-[11px] text-slate-500 truncate">${fmtDateShort(m.fecha)} · ${esc(m.categoria || '')}${m.proyectoId ? ' · ' + esc(projLabel(m.proyectoId)) : ''}${(m.adjuntos || []).length ? ' · 📎' : ''}</div></div><div class="font-bold text-sm ${m.tipo === 'ingreso' ? 'text-green-700' : 'text-red-700'}">${m.tipo === 'ingreso' ? '+' : '−'}${money(m.monto)}</div></button>${m.tipo === 'ingreso' ? `<button class="btn btn-ghost btn-sm mr-2" data-act="rec-print" data-id="${m.id}" title="Recibo de pago" aria-label="Recibo de pago">${ic('receipt')}</button>` : ''}</div>`).join('')}</div>` : emptyState('Sin movimientos en este mes.')}</div>
       </div>
       <div class="card"><div class="font-bold mb-3">Egresos por categoría</div>${cats.length ? `<div class="space-y-3">${cats.map(([c, v]) => `<div><div class="flex justify-between text-sm mb-1"><span>${esc(c)}</span><span class="font-semibold">${money(v)}</span></div><div class="bar"><span style="width:${v / maxCat * 100}%;background:#dc2626"></span></div></div>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin egresos.</div>'}</div>
     </div>
@@ -1151,13 +1151,36 @@ PAGES.ajustes = () => {
 /* ============================ FORMULARIOS ============================ */
 let formCtx = null;
 function openModal(inner, size = 'lg') {
+  ui.modalDirty = false; draftClear();
   $('#modalRoot').innerHTML = `<div class="modal-backdrop" data-act="modal-bg"><div class="modal-panel ${size}" role="dialog" aria-modal="true">${inner}</div></div>`;
   document.body.style.overflow = 'hidden';
   icons();
   const first = $('#modalRoot .modal-body input:not([type=hidden]):not([type=checkbox]), #modalRoot .modal-body select, #modalRoot .modal-body textarea');
   if (first && window.matchMedia('(min-width:1024px)').matches) setTimeout(() => first.focus(), 50);
 }
-function closeModal() { $('#modalRoot').innerHTML = ''; document.body.style.overflow = ''; formCtx = null; ui.openExp = null; ui.openHJ = null; }
+function closeModal() { $('#modalRoot').innerHTML = ''; document.body.style.overflow = ''; formCtx = null; ui.openExp = null; ui.openHJ = null; ui.modalDirty = false; draftClear(); }
+const modalOpen = () => !!$('#modalRoot').innerHTML;
+/* Cierre no intencional (toque fuera, Esc, cambio de página): si hay datos capturados sin guardar, pregunta antes */
+function closeModalSafe() { if (ui.modalDirty && !confirm('Tienes datos capturados sin guardar. ¿Cerrar y descartarlos?')) return false; closeModal(); return true; }
+/* Borrador de pagos/abonos: si la app se recarga a media captura, se recupera */
+const DRAFT_KEY = 'ccmx_draft_v1';
+function draftClear() { try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} ui.draftKind = null; }
+function draftSave() {
+  if (!ui.draftKind || !modalOpen()) return;
+  const values = {}; document.querySelectorAll('#modalRoot [id^="fld_"]').forEach(el => { values[el.id.slice(4)] = el.type === 'checkbox' ? el.checked : el.value; });
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ kind: ui.draftKind, id: ui.draftId || null, values, at: Date.now() })); } catch (e) {}
+}
+function draftRestore() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (e) {}
+  if (!d || Date.now() - d.at > 6 * 3600000 || !d.values || !Object.values(d.values).some(v => v && v !== 'Transferencia' && v !== 'ingreso' && v !== 'egreso' && v !== today())) { draftClear(); return; }
+  const v = { ...d.values };
+  if (d.kind === 'mov') openMovForm(d.id && getRec('movimientos', d.id) ? d.id : null, d.id ? {} : v);
+  else if (d.kind === 'compra') openCompraForm(d.id && getRec('compras', d.id) ? d.id : null, d.id ? {} : v);
+  else return;
+  Object.entries(v).forEach(([k, val]) => { const el = document.getElementById('fld_' + k); if (el) { if (el.type === 'checkbox') el.checked = !!val; else el.value = val; } });
+  ui.modalDirty = true; ui.draftKind = d.kind; ui.draftId = d.id || null; draftSave();
+  toast('Recuperé lo que estabas capturando. Revisa y guarda.', 'info', 6000);
+}
 const modalHead = (title, sub = '') => `<div class="modal-head"><div class="min-w-0"><div class="font-bold text-lg truncate">${esc(title)}</div>${sub ? `<div class="text-[12px] text-slate-500 truncate">${esc(sub)}</div>` : ''}</div><button class="btn btn-ghost btn-sm" data-act="modal-close" aria-label="Cerrar">${ic('x', 'w-5 h-5')}</button></div>`;
 
 function optionsHTML(options, v) {
@@ -1429,7 +1452,7 @@ function openExpediente(id) {
       <div class="flex gap-2"><input id="expNote" class="inp" placeholder="Agregar nota (cambio, acuerdo, incidencia)…"><button class="btn btn-dark" data-act="exp-note" data-id="${p.id}">${ic('send')}</button></div>
       <div class="mt-2 space-y-2">${(p.bitacora || []).slice().reverse().map(n => `<div class="rounded-xl border border-slate-200 px-3 py-2 text-sm"><div class="whitespace-pre-line">${esc(n.texto)}</div><div class="text-[11px] text-slate-400 mt-1">${fmtDateTime(n.at)}${n.device ? ' · ' + esc(n.device) : ''}</div></div>`).join('') || '<div class="text-sm text-slate-400">Sin notas.</div>'}</div>
     </div>
-    ${movs.length ? `<div><div class="font-bold mb-2">Movimientos</div><div class="divide-y divide-slate-100 rounded-xl border border-slate-200">${movs.map(m => `<button class="w-full text-left flex justify-between gap-2 px-3 py-2 text-sm" data-act="edit-mov" data-id="${m.id}"><span>${fmtDateShort(m.fecha)} · ${esc(m.concepto || m.categoria)}</span><b class="${m.tipo === 'ingreso' ? 'text-green-700' : 'text-red-700'}">${m.tipo === 'ingreso' ? '+' : '−'}${money(m.monto)}</b></button>`).join('')}</div></div>` : ''}
+    ${movs.length ? `<div><div class="font-bold mb-2">Movimientos</div><div class="divide-y divide-slate-100 rounded-xl border border-slate-200">${movs.map(m => `<div class="flex items-center"><button class="flex-1 min-w-0 text-left flex justify-between gap-2 px-3 py-2 text-sm" data-act="edit-mov" data-id="${m.id}"><span>${fmtDateShort(m.fecha)} · ${esc(m.concepto || m.categoria)}${m.reciboFolio ? ' · ' + esc(m.reciboFolio) : ''}</span><b class="${m.tipo === 'ingreso' ? 'text-green-700' : 'text-red-700'}">${m.tipo === 'ingreso' ? '+' : '−'}${money(m.monto)}</b></button>${m.tipo === 'ingreso' ? `<button class="btn btn-ghost btn-sm" data-act="rec-print" data-id="${m.id}" title="Imprimir recibo" aria-label="Imprimir recibo">${ic('receipt')}</button><button class="btn btn-ghost btn-sm" data-act="rec-wa" data-id="${m.id}" title="Enviar por WhatsApp" aria-label="Enviar por WhatsApp">${ic('message-circle')}</button>` : ''}</div>`).join('')}</div></div>` : ''}
     ${compras.length ? `<div><div class="font-bold mb-2">Compras</div><div class="divide-y divide-slate-100 rounded-xl border border-slate-200">${compras.map(c => `<button class="w-full text-left flex justify-between gap-2 px-3 py-2 text-sm" data-act="edit-compra" data-id="${c.id}"><span>${esc(c.proveedor)} · ${esc(c.concepto)}</span><span>${badge(c.estado, estadoColor(c.estado))} <b>${money(c.monto)}</b></span></button>`).join('')}</div></div>` : ''}
     ${avisos.length ? `<div><div class="font-bold mb-2">Avisos</div><div class="space-y-2">${avisos.map(a => eventRow({ kind:'aviso', id:a.id, title:`${fmtDateShort(a.fecha)} · ${a.titulo}`, hora:a.hora, tipo:a.tipo, done:!!a.completado, color:'#2563eb' })).join('')}</div></div>` : ''}
   </div>
@@ -1575,6 +1598,7 @@ function openCompraForm(id, preset = {}) {
   const fields = COMPRA_FIELDS.map(f => f.k === 'proveedor' ? { ...f, datalist: [...new Set(list('compras').map(x => x.proveedor).filter(Boolean))] } : f.k === 'articuloId' ? { ...f, options: list('catalogo').filter(a => !a.sobrePedido && a.tipo !== 'Servicio').sort((a, b) => String(a.nombre).localeCompare(String(b.nombre))).map(a => ({ v:a.id, l:`${a.nombre}${a.sku ? ' · ' + a.sku : ''}` })) } : f);
   const back = preset.proyectoId ? () => openExpediente(preset.proyectoId) : null;
   const fromExp = ui.openExp;
+  setTimeout(() => { ui.draftKind = 'compra'; ui.draftId = c ? c.id : null; }, 0);
   openForm({ title: c ? 'Editar compra' : 'Nueva compra', fields, back, data: c || { fecha: today(), estado:'Solicitada', categoria:'Material', metodo:'Transferencia', ...preset },
     extra: c ? `<div class="mt-4">${attachmentsPanel('compras', c)}</div>` : `<div class="mt-3 text-[12px] text-slate-500">Guarda la compra para poder adjuntar la factura o cotización del proveedor.</div>`,
     onDelete: c ? () => { if (confirm('¿Eliminar esta compra? (El egreso registrado en Finanzas se conserva)')) { removeRec('compras', c.id); closeModal(); } } : null,
@@ -1610,18 +1634,22 @@ function openMovForm(id, preset = {}) {
     { k:'proyectoId', label:'Proyecto', type:'project', full:true },
     { k:'metodo', label:'Método', type:'select', options:METODOS, def:'Transferencia' },
     { k:'factura', label:'Folio de factura / referencia' },
-    { k:'notas', label:'Notas', type:'textarea' }
+    { k:'notas', label:'Notas', type:'textarea' },
+    ...(!m ? [{ k:'imprimirRecibo', label:'', type:'checkbox', text:'Generar recibo de pago al guardar (solo ingresos)', def:true, full:true }] : [])
   ];
   const back = preset.proyectoId ? () => openExpediente(preset.proyectoId) : null;
   const fromExp = ui.openExp;
+  setTimeout(() => { ui.draftKind = 'mov'; ui.draftId = m ? m.id : null; }, 0);
   openForm({ title: m ? 'Editar movimiento' : (tipo === 'ingreso' ? 'Registrar ingreso' : 'Registrar egreso'), fields, back,
     data: m || { tipo, fecha: today(), metodo:'Transferencia', categoria: tipo === 'ingreso' ? 'Anticipo' : 'Material', ...preset },
-    extra: m ? `<div class="mt-4">${attachmentsPanel('movimientos', m)}</div>` : `<div class="mt-3 text-[12px] text-slate-500">Guarda el movimiento para adjuntar el comprobante.</div>`,
+    extra: m ? `${m.tipo === 'ingreso' ? `<div class="mt-4 flex flex-wrap gap-2"><button type="button" class="btn btn-sm" data-act="rec-print" data-id="${m.id}">${ic('receipt')}${m.reciboFolio ? 'Reimprimir recibo ' + esc(m.reciboFolio) : 'Generar recibo de pago'}</button><button type="button" class="btn btn-sm" data-act="rec-wa" data-id="${m.id}">${ic('message-circle')}Confirmar pago por WhatsApp</button></div>` : ''}<div class="mt-4">${attachmentsPanel('movimientos', m)}</div>` : `<div class="mt-3 text-[12px] text-slate-500">Guarda el movimiento para adjuntar el comprobante.</div>`,
     onDelete: m ? () => { if (confirm('¿Eliminar este movimiento?')) { removeRec('movimientos', m.id); closeModal(); } } : null,
     onSave: v => {
       if (num(v.monto) <= 0) { toast('El monto debe ser mayor a cero', 'error'); return false; }
-      upsert('movimientos', m ? { id:m.id, ...v } : { ...v, adjuntos:[] }, { silent:true });
-      toast('Movimiento guardado', 'ok'); render();
+      const doRec = v.imprimirRecibo && v.tipo === 'ingreso'; delete v.imprimirRecibo;
+      const mid = upsert('movimientos', m ? { id:m.id, ...v } : { ...v, adjuntos:[] }, { silent:true });
+      if (doRec) reciboPago(mid);
+      toast(doRec ? `Pago guardado · recibo ${getRec('movimientos', mid).reciboFolio}` : 'Movimiento guardado', 'ok'); render();
       if (v.proyectoId && (preset.proyectoId || fromExp === v.proyectoId)) openExpediente(v.proyectoId); else closeModal();
     } });
   const sel = $('#fld_tipo');
@@ -1812,7 +1840,7 @@ function seed() {
 /* ============================ EVENTOS ============================ */
 const H = {
   'modal-close': () => closeModal(),
-  'modal-bg': (el, e) => { if (e.target === el) closeModal(); },
+  'modal-bg': (el, e) => { if (e.target === el && ui.bgDown === el) closeModalSafe(); },
   'form-cancel': () => { const b = formCtx && formCtx.back; closeModal(); if (b) b(); },
   'form-save': () => {
     if (!formCtx) return;
@@ -3823,8 +3851,10 @@ const Mail = (() => {
     });
   }
   function silentOnGesture() {
-    const exp = S.accounts.find(a => !tokOk(a)); if (!exp || !navigator.onLine || Date.now() - lastSilent < 90000) return;
-    lastSilent = Date.now(); auth(exp.email, false).then(() => { if (curRoute() === 'correo') refresh(true); }).catch(() => {});
+    /* solo en la Bandeja; una cuenta que falló no se reintenta sola en 30 min (evita ventanitas de Google repetidas) */
+    if (curRoute() !== 'correo') return;
+    const exp = S.accounts.find(a => !tokOk(a) && Date.now() - (a.silentFail || 0) > 1800000); if (!exp || !navigator.onLine || Date.now() - lastSilent < 300000) return;
+    lastSilent = Date.now(); auth(exp.email, false).then(() => { exp.silentFail = 0; save(); refresh(true); }).catch(() => { exp.silentFail = Date.now(); save(); });
   }
   async function api(a, path, opt = {}) {
     if (!tokOk(a)) { const e = new Error(`La sesión de ${a.email} expiró`); e.code = 'AUTH'; throw e; }
@@ -4170,14 +4200,22 @@ document.addEventListener('change', e => {
   if (t.id === 'attachInput' && t.files.length) handleAttachFiles(Array.from(t.files));
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && $('#modalRoot').innerHTML) closeModal();
+  if (e.key === 'Escape' && modalOpen()) closeModalSafe();
   if (e.key === 'Enter' && e.target.id === 'expNote') { e.preventDefault(); const b = $('[data-act="exp-note"]'); b && H['exp-note'](b); }
   if (e.key === 'Enter' && e.target.id === 'hjNote') { e.preventDefault(); const b = $('[data-act="hj-note"]'); b && H['hj-note'](b); }
   if (e.key === 'Enter' && e.target.closest && e.target.closest('#modalForm') && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') e.preventDefault();
 });
-document.addEventListener('pointerdown', () => { Sync.trySilentOnGesture(); Mail.silentOnGesture(); }, { capture:true });
+/* Reconexión silenciosa con Google: nunca mientras capturas en una ventana o escribes (abre una ventanita de Google) */
+document.addEventListener('pointerdown', e => {
+  ui.bgDown = e.target && e.target.classList && e.target.classList.contains('modal-backdrop') ? e.target : null;
+  const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (modalOpen() || typing) return;
+  Sync.trySilentOnGesture(); Mail.silentOnGesture();
+}, { capture:true });
+document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#modalRoot')) { ui.modalDirty = true; draftSave(); } }, true);
+document.addEventListener('change', e => { if (e.target.closest && e.target.closest('#modalRoot')) { ui.modalDirty = true; draftSave(); } }, true);
 Mail.startPolling();
-window.addEventListener('hashchange', () => { closeModal(); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { if (modalOpen() && ui.modalDirty) { if (!confirm('Tienes datos capturados sin guardar. ¿Salir y descartarlos?')) { history.replaceState(null, '', ui.lastHash || '#/resumen'); return; } } closeModal(); ui.lastHash = location.hash; render(); window.scrollTo(0, 0); });
 window.addEventListener('online', () => { Sync.setStatus(Sync.computeIdle()); Sync.syncNow(); });
 window.addEventListener('offline', () => Sync.setStatus('offline'));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Sync.hasToken()) Sync.syncNow(); });
@@ -4696,6 +4734,72 @@ Object.assign(H, {
   'firma-config': () => openFirmaConfig(),
   'firma-save': () => { updateSettings({ firma: { img: ui.firmaTmp || '', nombre: document.getElementById('firmaNombre').value.trim() || 'Juan Carlos Camacho Aceves', cargo: document.getElementById('firmaCargo').value.trim(), auto: document.getElementById('firmaAuto').checked, legal: document.getElementById('firmaLegal').checked } }); ui.firmaTmp = null; closeModal(); render(); toast('Firma guardada', 'ok'); },
   'firma-quitar': () => { if (!confirm('¿Quitar la firma de los formatos?')) return; updateSettings({ firma: { ...(db.settings.firma || {}), img: '' } }); closeModal(); render(); toast('Firma quitada'); }
+});
+
+setTimeout(() => { ui.lastHash = location.hash; if (!modalOpen()) draftRestore(); }, 1200);
+
+/* =====================================================================
+   RECIBOS DE PAGO v1.9.2 · Recibo por cada anticipo / abono / liquidación,
+   con historial de pagos del proyecto, saldo pendiente e importe en letra.
+   ===================================================================== */
+function numLetras(n) {
+  const U = ['', 'UN', 'DOS', 'TRES', 'CUATRO', 'CINCO', 'SEIS', 'SIETE', 'OCHO', 'NUEVE', 'DIEZ', 'ONCE', 'DOCE', 'TRECE', 'CATORCE', 'QUINCE', 'DIECISÉIS', 'DIECISIETE', 'DIECIOCHO', 'DIECINUEVE', 'VEINTE', 'VEINTIÚN', 'VEINTIDÓS', 'VEINTITRÉS', 'VEINTICUATRO', 'VEINTICINCO', 'VEINTISÉIS', 'VEINTISIETE', 'VEINTIOCHO', 'VEINTINUEVE'];
+  const D = ['', '', '', 'TREINTA', 'CUARENTA', 'CINCUENTA', 'SESENTA', 'SETENTA', 'OCHENTA', 'NOVENTA'];
+  const C = ['', 'CIENTO', 'DOSCIENTOS', 'TRESCIENTOS', 'CUATROCIENTOS', 'QUINIENTOS', 'SEISCIENTOS', 'SETECIENTOS', 'OCHOCIENTOS', 'NOVECIENTOS'];
+  const c999 = x => { if (x === 0) return ''; if (x === 100) return 'CIEN'; const c = Math.floor(x / 100), r = x % 100; let t = C[c]; if (r) { t += (t ? ' ' : '') + (r < 30 ? U[r] : D[Math.floor(r / 10)] + (r % 10 ? ' Y ' + U[r % 10] : '')); } return t; };
+  const ent = Math.floor(Math.abs(num(n))), cent = Math.round((Math.abs(num(n)) - ent) * 100);
+  const mill = Math.floor(ent / 1e6), mil = Math.floor((ent % 1e6) / 1000), res = ent % 1000;
+  let t = '';
+  if (mill) t += (mill === 1 ? 'UN MILLÓN' : c999(mill) + ' MILLONES');
+  if (mil) t += (t ? ' ' : '') + (mil === 1 ? 'MIL' : c999(mil) + ' MIL');
+  if (res) t += (t ? ' ' : '') + c999(res);
+  if (!t) t = 'CERO';
+  const de = (res === 0 && mil === 0 && mill) ? ' DE' : '';
+  return `${t}${de} ${ent === 1 ? 'PESO' : 'PESOS'} ${String(cent).padStart(2, '0')}/100 M.N.`;
+}
+function recFolio() { const y = new Date().getFullYear(); const n = list('movimientos').filter(m => (m.reciboFolio || '').startsWith(`REC-${y}-`)).map(m => parseInt(m.reciboFolio.split('-')[2], 10) || 0); return `REC-${y}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(4, '0')}`; }
+const movOrden = (a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')) || (a.createdAt || 0) - (b.createdAt || 0);
+function reciboPago(id) {
+  let m = getRec('movimientos', id); if (!m || m.tipo !== 'ingreso') return;
+  if (!m.reciboFolio) { upsert('movimientos', { id: m.id, reciboFolio: recFolio() }, { silent:true }); m = getRec('movimientos', id); }
+  const D = brDatos(); const p = getRec('proyectos', m.proyectoId); const cli = p ? getRec('clientes', p.clienteId) : getRec('clientes', m.clienteId);
+  let body;
+  if (p) {
+    const total = projTotal(p); const pagos = movsOf(p.id).filter(x => x.tipo === 'ingreso').sort(movOrden);
+    const idx = pagos.findIndex(x => x.id === m.id); const hasta = pagos.slice(0, idx + 1).reduce((s, x) => s + num(x.monto), 0);
+    const previo = hasta - num(m.monto); const saldo = Math.max(0, total - hasta);
+    body = `<div class="panel grid2"><div><div class="lbl">Recibimos de</div><div class="val">${esc(clientName(p))}</div>${cli && cli.telefono ? `<div class="nota">${esc(cli.telefono)}</div>` : ''}${cli && cli.rfc ? `<div class="nota">RFC ${esc(cli.rfc)}</div>` : ''}</div><div><div class="lbl">Por concepto de</div><div class="val">${esc(m.categoria || 'Pago')} · ${esc(p.folio || '')} ${esc(p.nombre)}</div>${m.concepto ? `<div class="nota">${esc(m.concepto)}</div>` : ''}</div></div>
+      <div class="panel" style="text-align:center;padding:6mm"><div class="lbl">Cantidad recibida</div><div style="font:700 26pt/1.1 'Barlow Semi Condensed','Arial Narrow',sans-serif;margin:2mm 0">${money2(m.monto)}</div><div class="nota" style="font-size:9.5pt">(${esc(numLetras(m.monto))})</div></div>
+      <div class="grid2" style="font-size:9.5pt;margin-bottom:4mm"><div><span class="lbl">Forma de pago:</span> ${esc(m.metodo || '')}</div><div><span class="lbl">Referencia / factura:</span> ${esc(m.factura || '—')}</div></div>
+      <table class="t"><thead><tr><th>Estado de cuenta del proyecto</th><th class="r">Importe</th></tr></thead><tbody>
+        <tr><td>Total del proyecto${p.conIVA === false ? ' (sin IVA)' : ' (IVA incluido)'}</td><td class="r num">${money2(total)}</td></tr>
+        <tr><td>Pagos anteriores (${idx})</td><td class="r num">${money2(previo)}</td></tr>
+        <tr><td><b>Este pago · ${esc(m.reciboFolio)}</b></td><td class="r num"><b>${money2(m.monto)}</b></td></tr>
+        <tr><td>Total pagado a la fecha</td><td class="r num">${money2(hasta)}</td></tr>
+        <tr class="total"><td class="r"><b>Saldo pendiente</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${money2(saldo)}</span></td></tr></tbody></table>
+      ${pagos.length > 1 ? `<h2>Historial de pagos</h2><table class="t"><thead><tr><th>Fecha</th><th>Recibo</th><th>Concepto</th><th>Forma</th><th class="r">Importe</th></tr></thead><tbody>${pagos.slice(0, idx + 1).map(x => `<tr${x.id === m.id ? ' style="font-weight:700"' : ''}><td>${fmtDate(x.fecha)}</td><td class="num">${esc(x.reciboFolio || '—')}</td><td>${esc(x.categoria || '')}${x.concepto ? ' · ' + esc(x.concepto) : ''}</td><td>${esc(x.metodo || '')}</td><td class="r num">${money2(x.monto)}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  } else {
+    body = `<div class="panel grid2"><div><div class="lbl">Recibimos de</div><div class="val">${esc(cli ? cli.nombre : (m.concepto || ''))}</div></div><div><div class="lbl">Por concepto de</div><div class="val">${esc(m.categoria || 'Pago')}${m.concepto ? ' · ' + esc(m.concepto) : ''}</div></div></div>
+      <div class="panel" style="text-align:center;padding:6mm"><div class="lbl">Cantidad recibida</div><div style="font:700 26pt/1.1 'Barlow Semi Condensed','Arial Narrow',sans-serif;margin:2mm 0">${money2(m.monto)}</div><div class="nota" style="font-size:9.5pt">(${esc(numLetras(m.monto))})</div></div>
+      <div class="grid2" style="font-size:9.5pt"><div><span class="lbl">Forma de pago:</span> ${esc(m.metodo || '')}</div><div><span class="lbl">Referencia / factura:</span> ${esc(m.factura || '—')}</div></div>`;
+  }
+  body += `${m.notas ? `<div class="panel" style="margin-top:4mm"><div class="lbl">Notas</div><div class="nota">${esc(m.notas)}</div></div>` : ''}
+    <div class="nota" style="margin-top:3mm">Este recibo ampara únicamente la cantidad indicada. No sustituye al comprobante fiscal (CFDI).</div>
+    ${brFirmaSola('Recibió')}`;
+  brOpen(brDoc({ title: `${m.reciboFolio} · Recibo de pago`, kicker: `Recibo de pago${m.categoria ? ' · ' + m.categoria.toLowerCase() : ''}`, h1: p ? `Pago · ${p.nombre}`.slice(0, 80) : 'Recibo de pago', folio: [m.reciboFolio, `Fecha: ${fmtDate(m.fecha)}`], body }));
+  return m.reciboFolio;
+}
+function reciboWa(id) {
+  const m = getRec('movimientos', id); if (!m) return; if (!m.reciboFolio) upsert('movimientos', { id: m.id, reciboFolio: recFolio() }, { silent:true });
+  const r = getRec('movimientos', id); const p = getRec('proyectos', r.proyectoId); const cli = p ? getRec('clientes', p.clienteId) : null;
+  let t = `Hola${cli ? ' ' + cli.nombre : ''}, confirmamos de recibido tu pago de ${money2(r.monto)} (${r.metodo || ''}) · recibo ${r.reciboFolio}.`;
+  if (p) { const saldo = Math.max(0, projTotal(p) - projPaid(p.id)); t += `\nProyecto: ${p.nombre}\nTotal pagado: ${money2(projPaid(p.id))}\nSaldo pendiente: ${money2(saldo)}`; }
+  t += '\n¡Gracias!';
+  window.open(cli && cli.telefono ? `https://wa.me/${waNumber(cli.telefono)}?text=${encodeURIComponent(t)}` : `https://wa.me/?text=${encodeURIComponent(t)}`, '_blank', 'noopener');
+}
+Object.assign(H, {
+  'rec-print': (el, e) => { if (e) e.stopPropagation(); reciboPago(el.dataset.id); },
+  'rec-wa': (el, e) => { if (e) e.stopPropagation(); reciboWa(el.dataset.id); }
 });
 </script>
 </body>
