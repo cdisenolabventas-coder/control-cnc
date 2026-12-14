@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.9.4';
+const APP_VERSION = '1.9.5';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -999,7 +999,7 @@ PAGES.ventas = () => {
     <div class="flex flex-wrap gap-2 items-center">${searchBox('ventas', 'Buscar folio, concepto o cliente…')}${selectFilter('cot', 'Estado', COT_ESTADOS)}<button class="btn btn-primary" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button></div>
     <div class="card !p-0 overflow-hidden">${cs.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Folio</th><th>Concepto</th><th class="hidden sm:table-cell">Cliente</th><th>Estado</th><th class="text-right">Total</th><th></th></tr></thead><tbody>
       ${cs.map(c => `<tr class="row-link" data-act="edit-cotizacion" data-id="${c.id}"><td class="whitespace-nowrap"><div class="font-semibold">${esc(c.folio)}</div><div class="text-[11px] text-slate-500">${fmtDate(c.fecha)}</div></td><td class="max-w-[220px]"><div class="truncate">${esc(c.concepto)}</div><div class="sm:hidden text-[11px] text-slate-500 truncate">${esc(clientShort(c))}</div></td><td class="hidden sm:table-cell max-w-[180px] truncate">${esc(clientShort(c))}</td><td>${badge(c.estado, estadoColor(c.estado))}</td><td class="text-right font-semibold whitespace-nowrap">${money(cotTotals(c).total)}</td>
-      <td class="text-right whitespace-nowrap">${c.conIVA === false && bancoListo() ? `<button class="btn btn-ghost btn-sm" data-act="ficha-cot" data-id="${c.id}" title="Ficha de pago (venta sin factura)">${ic('landmark')}</button>` : ''}<button class="btn btn-ghost btn-sm" data-act="cot-print" data-id="${c.id}" title="Imprimir / PDF">${ic('printer')}</button><button class="btn btn-ghost btn-sm" data-act="cot-wa" data-id="${c.id}" title="Enviar por WhatsApp">${ic('message-circle')}</button>${c.proyectoId ? `<button class="btn btn-ghost btn-sm" data-act="open-proyecto" data-id="${c.proyectoId}" title="Ver proyecto">${ic('folder-open')}</button>` : `<button class="btn btn-ghost btn-sm" data-act="ql-proj" data-id="${c.id}" title="Vincular a proyecto existente">${ic('link')}</button><button class="btn btn-ghost btn-sm" data-act="cot-convert" data-id="${c.id}" title="Convertir en proyecto nuevo">${ic('arrow-right-left')}</button>`}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Sin cotizaciones.', `<button class="btn btn-primary btn-sm" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button>`)}</div>
+      <td class="text-right whitespace-nowrap">${bancoListo(bkKind(c.conIVA)) ? `<button class="btn btn-ghost btn-sm" data-act="ficha-cot" data-id="${c.id}" title="Ficha de pago (${BK[bkKind(c.conIVA)].titulo})">${ic('landmark')}</button>` : ''}<button class="btn btn-ghost btn-sm" data-act="cot-print" data-id="${c.id}" title="Imprimir / PDF">${ic('printer')}</button><button class="btn btn-ghost btn-sm" data-act="cot-wa" data-id="${c.id}" title="Enviar por WhatsApp">${ic('message-circle')}</button>${c.proyectoId ? `<button class="btn btn-ghost btn-sm" data-act="open-proyecto" data-id="${c.proyectoId}" title="Ver proyecto">${ic('folder-open')}</button>` : `<button class="btn btn-ghost btn-sm" data-act="ql-proj" data-id="${c.id}" title="Vincular a proyecto existente">${ic('link')}</button><button class="btn btn-ghost btn-sm" data-act="cot-convert" data-id="${c.id}" title="Convertir en proyecto nuevo">${ic('arrow-right-left')}</button>`}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Sin cotizaciones.', `<button class="btn btn-primary btn-sm" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button>`)}</div>
   </div>`;
 };
 
@@ -1441,7 +1441,7 @@ function openExpediente(id) {
     ${p.notas ? `<div class="rounded-xl bg-amber-50 border border-amber-100 p-3 text-sm whitespace-pre-line">${esc(p.notas)}</div>` : ''}
     <div class="flex flex-wrap gap-2">
       <button class="btn btn-sm" data-act="edit-proyecto" data-id="${p.id}">${ic('pencil')}Editar</button>
-      <button class="btn btn-sm" data-act="new-mov" data-tipo="ingreso" data-pid="${p.id}">${ic('banknote')}Registrar pago</button>${bancoListo() && p.conIVA === false ? `<button class="btn btn-sm" data-act="ficha-proy" data-id="${p.id}" title="Ficha de pago · venta sin factura">${ic('landmark')}Ficha de pago</button>` : ''}
+      <button class="btn btn-sm" data-act="new-mov" data-tipo="ingreso" data-pid="${p.id}">${ic('banknote')}Registrar pago</button>${bancoListo(bkKind(p.conIVA)) ? `<button class="btn btn-sm" data-act="ficha-proy" data-id="${p.id}" title="Ficha de pago · ${BK[bkKind(p.conIVA)].titulo}">${ic('landmark')}Ficha de pago</button>` : ''}
       <button class="btn btn-sm" data-act="new-compra" data-pid="${p.id}">${ic('shopping-cart')}Compra</button>
       <button class="btn btn-sm" data-act="new-aviso" data-pid="${p.id}" data-d="${isYMD(p.fechaEntrega) ? p.fechaEntrega : today()}">${ic('bell-plus')}Aviso</button>
       ${cli && cli.telefono ? `<a class="btn btn-sm" target="_blank" rel="noopener" href="https://wa.me/${waNumber(cli.telefono)}?text=${encodeURIComponent(`Hola ${cli.nombre}, te comparto el avance de tu proyecto "${p.nombre}" (${p.folio}): ${p.etapa}, ${num(p.avance)}%.`)}">${ic('message-circle')}Avance por WhatsApp</a>` : ''}
@@ -1579,7 +1579,7 @@ function cotWhatsApp(id) {
   const c = getRec('cotizaciones', id); if (!c) return;
   const t = cotTotals(c); const cl = getRec('clientes', c.clienteId);
   const txt = `Hola${cl ? ' ' + cl.nombre : ''}, te comparto la cotización ${c.folio} de ${db.settings.empresa}:\n\n*${c.concepto}*\n${(c.partidas || []).map(it => `• ${num(it.cant)} × ${it.desc} — ${money2(num(it.cant) * num(it.pu))}`).join('\n')}\n\nSubtotal: ${money2(t.sub)}${c.conIVA !== false ? `\nIVA: ${money2(t.iva)}` : ''}\n*Total: ${money2(t.total)}*\nEntrega: ${num(c.entregaDias)} días hábiles · Vigencia: ${fmtDate(c.vigencia)}\n\n${c.condiciones || ''}`;
-  const txtFull = c.conIVA === false && bancoListo() && bancoCfg().enCot ? txt + '\n\n' + bancoTexto({ ref: c.folio }) : txt;
+  const bkk = bkKind(c.conIVA); const txtFull = bancoListo(bkk) && bancoCfg(bkk).enCot ? txt + '\n\n' + bancoTexto({ ref: c.folio, kind: bkk }) : txt;
   const phone = cl && cl.telefono ? waNumber(cl.telefono) : '';
   window.open(`https://wa.me/${phone}?text=${encodeURIComponent(txtFull)}`, '_blank', 'noopener');
   if (c.estado === 'Borrador') upsert('cotizaciones', { id:c.id, estado:'Enviada' });
@@ -3126,7 +3126,7 @@ function cotPrint(id) {
     <tr class="total"><td colspan="4" class="r"><b>Total</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${money2(t.total)}</span></td></tr></tbody></table>
     ${c.condiciones ? `<h2>Condiciones</h2><div class="nota">${esc(c.condiciones)}</div>` : ''}
     <p class="frase">${esc(D.gracias)}</p>
-    <div class="nota" style="margin-top:2mm">Para aprobar, responde por WhatsApp al ${esc(D.tel)} con el folio ${esc(c.folio || '')}.</div>${c.conIVA === false && bancoCfg().enCot ? bancoPanelDoc({ ref: c.folio }) : ''}${brFirmaSola('Atentamente')}`;
+    <div class="nota" style="margin-top:2mm">Para aprobar, responde por WhatsApp al ${esc(D.tel)} con el folio ${esc(c.folio || '')}.</div>${bancoCfg(bkKind(c.conIVA)).enCot ? bancoPanelDoc({ ref: c.folio, kind: bkKind(c.conIVA) }) : ''}${brFirmaSola('Atentamente')}`;
   brOpen(brDoc({ title: `${c.folio || 'Cotización'} · ${D.empresa}`, kicker: 'Cotización', h1: c.concepto ? String(c.concepto).slice(0, 70) : 'Cotización', folio: [c.folio || 's/folio', `Fecha: ${fmtDate(c.fecha)}`, `Vigente hasta: ${fmtDate(c.vigencia)}`], body, dot: false }));
 }
 /* ---- Hebillas JA: recibo de entrega ---- */
@@ -4805,92 +4805,115 @@ Object.assign(H, {
 });
 
 /* =====================================================================
-   FICHA DE PAGO v1.9.3 · Datos bancarios para trabajos sin factura.
+   FICHAS DE PAGO v1.9.5 · Dos cuentas: ventas SIN factura y CON factura.
    Se guardan en Ajustes (sincroniza con Drive; no van en el código público).
+   La app elige la cuenta por el IVA: sin IVA → sin factura · con IVA → con factura.
    ===================================================================== */
-function bancoCfg() { const b = db.settings.banco || {}; return { titular: b.titular || '', banco: b.banco || '', clabe: String(b.clabe || '').replace(/\D/g, ''), tarjeta: String(b.tarjeta || '').replace(/\D/g, ''), correo: b.correo === undefined ? 'cdisenolab.ventas@gmail.com' : b.correo, nota: b.nota || 'Esta cuenta es exclusiva para ventas SIN FACTURA. Si requieres factura (CFDI), solicita los datos de pago fiscales. Envía tu comprobante por WhatsApp para confirmar.', enCot: b.enCot !== false }; }
-const bancoListo = () => { const b = bancoCfg(); return !!(b.titular && b.clabe); };
+const BK = {
+  sf: { key: 'banco', titulo: 'ventas sin factura', TIT: 'VENTA SIN FACTURA', icon: 'landmark', color: 'bg-emerald-50 text-emerald-700',
+        aviso: 'Cuenta solo para ventas sin factura. Para ventas con factura usa la cuenta fiscal.',
+        caja: ['CUENTA EXCLUSIVA PARA VENTAS SIN FACTURA', 'Si tu compra requiere factura (CFDI), no deposites a esta cuenta: solicítanos los datos de pago fiscales.'],
+        nota: 'Esta cuenta es exclusiva para ventas SIN FACTURA. Si requieres factura (CFDI), solicita los datos de pago fiscales. Envía tu comprobante por WhatsApp para confirmar.' },
+  cf: { key: 'bancoFiscal', titulo: 'ventas con factura', TIT: 'VENTA CON FACTURA', icon: 'file-badge', color: 'bg-blue-50 text-blue-700',
+        aviso: 'Cuenta fiscal: para ventas con factura (CFDI). El pago debe hacerse a nombre del emisor de la factura.',
+        caja: ['CUENTA PARA VENTAS CON FACTURA (CFDI)', 'Realiza el pago a esta cuenta para que podamos emitir y timbrar tu factura con el pago registrado.'],
+        nota: 'Cuenta para ventas CON FACTURA. Envía tu comprobante y tus datos fiscales (RFC, razón social, régimen, código postal y uso de CFDI) para emitir tu factura.' }
+};
+const bkKind = conIVA => conIVA === false ? 'sf' : 'cf';
+function bancoCfg(k = 'sf') { const T = BK[k]; const b = db.settings[T.key] || {}; return { titular: b.titular || '', banco: b.banco || '', clabe: String(b.clabe || '').replace(/\D/g, ''), cuenta: String(b.cuenta || '').replace(/\D/g, ''), tarjeta: String(b.tarjeta || '').replace(/\D/g, ''), rfc: (b.rfc || '').toUpperCase(), correo: b.correo === undefined ? 'cdisenolab.ventas@gmail.com' : b.correo, nota: b.nota || T.nota, enCot: b.enCot !== false }; }
+const bancoListo = (k = 'sf') => { const b = bancoCfg(k); return !!(b.titular && b.clabe); };
 function clabeValida(c) { c = String(c || '').replace(/\D/g, ''); if (c.length !== 18) return false; const w = [3, 7, 1]; let s = 0; for (let i = 0; i < 17; i++) s += (+c[i] * w[i % 3]) % 10; return (10 - s % 10) % 10 === +c[17]; }
+const rfcValido = r => /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(String(r || '').toUpperCase().trim());
 const fmtClabe = c => String(c || '').replace(/\D/g, '').replace(/^(\d{3})(\d{3})(\d{4})(\d{4})(\d{4})$/, '$1 $2 $3 $4 $5');
 const fmtTarjeta = t => String(t || '').replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1 ');
-function bancoTexto({ monto, ref } = {}) {
-  const b = bancoCfg();
-  return `*DATOS PARA PAGO · VENTA SIN FACTURA*\n_Depósito o transferencia válido solo para ventas sin factura._\nTitular: ${b.titular}\nBanco: ${b.banco}\nCLABE: ${b.clabe}${b.tarjeta ? `\nTarjeta: ${fmtTarjeta(b.tarjeta)}` : ''}${monto ? `\nMonto: ${money2(monto)}` : ''}${ref ? `\nConcepto / referencia: ${ref}` : ''}\n${b.nota}${b.correo ? `\nComprobante a: ${b.correo}` : ''}`;
+function bancoTexto({ monto, ref, kind = 'sf' } = {}) {
+  const b = bancoCfg(kind), T = BK[kind];
+  return `*DATOS PARA PAGO · ${T.TIT}*\n_${kind === 'sf' ? 'Depósito o transferencia válido solo para ventas sin factura.' : 'Cuenta fiscal para pagos de ventas con factura (CFDI).'}_\nTitular: ${b.titular}${b.rfc ? `\nRFC: ${b.rfc}` : ''}\nBanco: ${b.banco}\nCLABE: ${b.clabe}${b.cuenta ? `\nCuenta: ${b.cuenta}` : ''}${b.tarjeta ? `\nTarjeta: ${fmtTarjeta(b.tarjeta)}` : ''}${monto ? `\nMonto: ${money2(monto)}` : ''}${ref ? `\nConcepto / referencia: ${ref}` : ''}\n${b.nota}${b.correo ? `\nComprobante a: ${b.correo}` : ''}`;
 }
-function bancoPanelDoc({ monto, ref } = {}) {
-  const b = bancoCfg(); if (!bancoListo()) return '';
-  return `<div class="panel" style="margin-top:4mm;break-inside:avoid"><div class="lbl">Datos para pago · VENTA SIN FACTURA</div><div class="nota" style="font-weight:700">Depósito o transferencia válido solo para ventas sin factura.</div>
-    <div class="grid2" style="font-size:10pt;margin-top:1mm"><div><span class="lbl">Titular:</span> ${esc(b.titular)}<br><span class="lbl">Banco:</span> ${esc(b.banco)}</div><div><span class="lbl">CLABE:</span> <b class="num">${esc(fmtClabe(b.clabe))}</b>${b.tarjeta ? `<br><span class="lbl">Tarjeta:</span> <span class="num">${esc(fmtTarjeta(b.tarjeta))}</span>` : ''}</div></div>
+function bancoPanelDoc({ monto, ref, kind = 'sf' } = {}) {
+  if (!bancoListo(kind)) return ''; const b = bancoCfg(kind), T = BK[kind];
+  return `<div class="panel" style="margin-top:4mm;break-inside:avoid"><div class="lbl">Datos para pago · ${T.TIT}</div><div class="nota" style="font-weight:700">${kind === 'sf' ? 'Depósito o transferencia válido solo para ventas sin factura.' : 'Cuenta fiscal para pagos de ventas con factura (CFDI).'}</div>
+    <div class="grid2" style="font-size:10pt;margin-top:1mm"><div><span class="lbl">Titular:</span> ${esc(b.titular)}${b.rfc ? `<br><span class="lbl">RFC:</span> ${esc(b.rfc)}` : ''}<br><span class="lbl">Banco:</span> ${esc(b.banco)}</div><div><span class="lbl">CLABE:</span> <b class="num">${esc(fmtClabe(b.clabe))}</b>${b.cuenta ? `<br><span class="lbl">Cuenta:</span> <span class="num">${esc(b.cuenta)}</span>` : ''}${b.tarjeta ? `<br><span class="lbl">Tarjeta:</span> <span class="num">${esc(fmtTarjeta(b.tarjeta))}</span>` : ''}</div></div>
     ${monto || ref ? `<div class="nota" style="margin-top:1mm">${monto ? `Monto: <b>${money2(monto)}</b>` : ''}${monto && ref ? ' · ' : ''}${ref ? `Referencia: <b>${esc(ref)}</b>` : ''}</div>` : ''}
     <div class="nota" style="margin-top:1mm">${esc(b.nota)}${b.correo ? ` Comprobante a: <b>${esc(b.correo)}</b>` : ''}</div></div>`;
 }
-function fichaPago({ monto, ref, clienteId, titulo } = {}) {
-  if (!bancoListo()) { openBancoConfig(); return; }
-  const b = bancoCfg(); const D = brDatos(); const cli = getRec('clientes', clienteId);
+function fichaPago({ monto, ref, clienteId, titulo, kind = 'sf' } = {}) {
+  if (!bancoListo(kind)) { openBancoConfig(kind); return; }
+  const b = bancoCfg(kind), T = BK[kind]; const D = brDatos(); const cli = getRec('clientes', clienteId);
   const body = `${cli ? `<div class="panel"><div class="lbl">Para</div><div class="val">${esc(cli.nombre)}${cli.empresa ? ' · ' + esc(cli.empresa) : ''}</div></div>` : ''}
-    <div class="panel" style="padding:4mm 7mm;margin-bottom:4mm;border:1.5px solid ${BR.ambar}"><div style="font:700 12pt/1.3 'Barlow Semi Condensed','Arial Narrow',sans-serif">CUENTA EXCLUSIVA PARA VENTAS SIN FACTURA</div><div class="nota">Si tu compra requiere factura (CFDI), no deposites a esta cuenta: solicítanos los datos de pago fiscales.</div></div>
-    <div class="panel" style="padding:7mm">
-      <div class="grid2" style="row-gap:5mm">
-        <div><div class="lbl">Titular de la cuenta</div><div class="val" style="font-size:13pt">${esc(b.titular)}</div></div>
-        <div><div class="lbl">Banco receptor</div><div class="val" style="font-size:13pt">${esc(b.banco)}</div></div>
-        <div style="grid-column:1/-1"><div class="lbl">CLABE interbancaria (18 dígitos)</div><div class="num" style="font:700 22pt/1.2 'Barlow Semi Condensed','Arial Narrow',sans-serif;letter-spacing:.04em">${esc(fmtClabe(b.clabe))}</div></div>
-        ${b.tarjeta ? `<div style="grid-column:1/-1"><div class="lbl">Tarjeta (depósito en OXXO o tienda)</div><div class="num" style="font:600 15pt/1.2 'Barlow Semi Condensed','Arial Narrow',sans-serif">${esc(fmtTarjeta(b.tarjeta))}</div></div>` : ''}
-      </div></div>
-    ${monto || ref ? `<div class="panel grid2"><div><div class="lbl">Monto a pagar</div><div class="val" style="font-size:15pt">${monto ? money2(monto) : '—'}</div></div><div><div class="lbl">Concepto / referencia</div><div class="val">${esc(ref || '')}</div><div class="nota">Escríbelo en el concepto de la transferencia.</div></div></div>` : ''}
+    <div class="panel" style="padding:4mm 7mm;margin-bottom:4mm;border:1.5px solid ${BR.ambar}"><div style="font:700 12pt/1.3 'Barlow Semi Condensed','Arial Narrow',sans-serif">${T.caja[0]}</div><div class="nota">${T.caja[1]}</div></div>
+    <div class="panel" style="padding:7mm"><div class="grid2" style="row-gap:5mm">
+      <div><div class="lbl">Titular de la cuenta</div><div class="val" style="font-size:13pt">${esc(b.titular)}</div>${b.rfc ? `<div class="nota">RFC ${esc(b.rfc)}</div>` : ''}</div>
+      <div><div class="lbl">Banco receptor</div><div class="val" style="font-size:13pt">${esc(b.banco)}</div></div>
+      <div style="grid-column:1/-1"><div class="lbl">CLABE interbancaria (18 dígitos)</div><div class="num" style="font:700 22pt/1.2 'Barlow Semi Condensed','Arial Narrow',sans-serif;letter-spacing:.04em">${esc(fmtClabe(b.clabe))}</div></div>
+      ${b.cuenta ? `<div><div class="lbl">Número de cuenta</div><div class="num" style="font:600 14pt/1.2 'Barlow Semi Condensed','Arial Narrow',sans-serif">${esc(b.cuenta)}</div></div>` : ''}
+      ${b.tarjeta ? `<div><div class="lbl">Tarjeta (depósito en tienda)</div><div class="num" style="font:600 14pt/1.2 'Barlow Semi Condensed','Arial Narrow',sans-serif">${esc(fmtTarjeta(b.tarjeta))}</div></div>` : ''}
+    </div></div>
+    ${monto || ref ? `<div class="panel grid2"><div><div class="lbl">Monto a pagar</div><div class="val" style="font-size:15pt">${monto ? money2(monto) : '—'}</div>${kind === 'cf' && monto ? '<div class="nota">IVA incluido</div>' : ''}</div><div><div class="lbl">Concepto / referencia</div><div class="val">${esc(ref || '')}</div><div class="nota">Escríbelo en el concepto de la transferencia.</div></div></div>` : ''}
     <div class="nota" style="font-size:10pt;margin-top:3mm">${esc(b.nota)}</div>
     <div class="nota" style="margin-top:2mm">Envía tu comprobante a: ${b.correo ? `<b>${esc(b.correo)}</b> · ` : ''}WhatsApp ${esc(D.tel)}</div>
-    <div class="nota" style="margin-top:4mm">Esta ficha no es un comprobante de pago. Al recibir tu transferencia te enviamos el recibo correspondiente.</div>`;
-  brOpen(brDoc({ title: `Ficha de pago sin factura${ref ? ' · ' + ref : ''}`, kicker: 'Ficha de pago · venta sin factura', h1: titulo || 'Datos para tu pago', folio: [ref || 'Ficha de pago', `Fecha: ${fmtDate(today())}`], body }));
+    <div class="nota" style="margin-top:4mm">Esta ficha no es un comprobante de pago. Al recibir tu transferencia te enviamos el recibo${kind === 'cf' ? ' y la factura' : ''} correspondiente.</div>`;
+  brOpen(brDoc({ title: `Ficha de pago ${kind === 'sf' ? 'sin' : 'con'} factura${ref ? ' · ' + ref : ''}`, kicker: `Ficha de pago · ${T.titulo.replace('ventas', 'venta')}`, h1: titulo || 'Datos para tu pago', folio: [ref || 'Ficha de pago', `Fecha: ${fmtDate(today())}`], body }));
 }
-function fichaWa({ monto, ref, clienteId } = {}) {
-  if (!bancoListo()) { openBancoConfig(); return; }
+function fichaWa({ monto, ref, clienteId, kind = 'sf' } = {}) {
+  if (!bancoListo(kind)) { openBancoConfig(kind); return; }
   const cli = getRec('clientes', clienteId);
-  const t = `Hola${cli ? ' ' + cli.nombre : ''}, te comparto los datos para tu pago:\n\n${bancoTexto({ monto, ref })}\n\n¡Gracias!`;
+  const t = `Hola${cli ? ' ' + cli.nombre : ''}, te comparto los datos para tu pago:\n\n${bancoTexto({ monto, ref, kind })}\n\n¡Gracias!`;
   window.open(cli && cli.telefono ? `https://wa.me/${waNumber(cli.telefono)}?text=${encodeURIComponent(t)}` : `https://wa.me/?text=${encodeURIComponent(t)}`, '_blank', 'noopener');
 }
-function bancoCard() {
-  const b = bancoCfg();
-  if (!bancoListo()) return `<div class="card flex flex-wrap items-center justify-between gap-3"><div><div class="font-bold">Ficha de pago · ventas sin factura</div><div class="text-sm text-slate-500">Captura tus datos bancarios para mandarlos al cliente por WhatsApp o en PDF.</div></div><button class="btn btn-primary" data-act="banco-config">${ic('landmark')}Capturar datos bancarios</button></div>`;
+function bancoCard1(k) {
+  const b = bancoCfg(k), T = BK[k];
+  if (!bancoListo(k)) return `<div class="card flex flex-wrap items-center justify-between gap-3"><div><div class="font-bold">Ficha de pago · ${T.titulo}</div><div class="text-sm text-slate-500">${k === 'sf' ? 'Captura la cuenta para cobrar trabajos sin factura.' : 'Activa la cuenta fiscal para cobrar trabajos con factura (CFDI).'}</div></div><button class="btn btn-primary" data-act="banco-config" data-kind="${k}">${ic(T.icon)}${k === 'sf' ? 'Capturar datos bancarios' : 'Activar cuenta con factura'}</button></div>`;
   return `<div class="card"><div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="flex items-start gap-3"><div class="w-10 h-10 rounded-xl grid place-items-center bg-emerald-50 text-emerald-700 shrink-0">${ic('landmark', 'w-5 h-5')}</div>
-        <div><div class="font-bold">Ficha de pago · ventas sin factura</div><div class="text-[12px] font-semibold text-amber-700">Cuenta solo para ventas sin factura. Para ventas con factura usa tus datos fiscales.</div>
-          <div class="text-sm mt-1"><span class="text-slate-500">Titular:</span> <b>${esc(b.titular)}</b> · <span class="text-slate-500">Banco:</span> <b>${esc(b.banco)}</b></div>
+      <div class="flex items-start gap-3 min-w-0"><div class="w-10 h-10 rounded-xl grid place-items-center ${T.color} shrink-0">${ic(T.icon, 'w-5 h-5')}</div>
+        <div class="min-w-0"><div class="font-bold">Ficha de pago · ${T.titulo}</div><div class="text-[12px] font-semibold ${k === 'sf' ? 'text-amber-700' : 'text-blue-700'}">${T.aviso}</div>
+          <div class="text-sm mt-1"><span class="text-slate-500">Titular:</span> <b>${esc(b.titular)}</b>${b.rfc ? ` · <span class="text-slate-500">RFC:</span> ${esc(b.rfc)}` : ''} · <span class="text-slate-500">Banco:</span> <b>${esc(b.banco)}</b></div>
           <div class="text-sm"><span class="text-slate-500">CLABE:</span> <b class="tracking-wide">${esc(fmtClabe(b.clabe))}</b>${clabeValida(b.clabe) ? '' : ' <span class="text-red-600 text-[12px]">· revisa la CLABE</span>'}</div>
-          ${b.tarjeta ? `<div class="text-sm"><span class="text-slate-500">Tarjeta:</span> ${esc(fmtTarjeta(b.tarjeta))}</div>` : ''}${b.correo ? `<div class="text-sm"><span class="text-slate-500">Comprobantes a:</span> ${esc(b.correo)}</div>` : ''}</div></div>
-      <div class="flex flex-wrap gap-2"><button class="btn btn-sm" data-act="banco-copiar">${ic('copy')}Copiar</button><button class="btn btn-sm" data-act="ficha-wa">${ic('message-circle')}WhatsApp</button><button class="btn btn-sm" data-act="ficha-print">${ic('printer')}Ficha PDF</button><button class="btn btn-ghost btn-sm" data-act="banco-config" aria-label="Editar datos bancarios">${ic('pencil')}</button></div>
-    </div><div class="text-[11px] text-slate-500 mt-2">En cada cotización y proyecto tienes el botón ${ic('landmark', 'w-3 h-3 inline')} para mandar la ficha con el monto y el folio.${b.enCot ? ' Las cotizaciones sin IVA ya la incluyen impresa.' : ''}</div></div>`;
+          ${b.cuenta ? `<div class="text-sm"><span class="text-slate-500">Cuenta:</span> ${esc(b.cuenta)}</div>` : ''}${b.tarjeta ? `<div class="text-sm"><span class="text-slate-500">Tarjeta:</span> ${esc(fmtTarjeta(b.tarjeta))}</div>` : ''}${b.correo ? `<div class="text-sm"><span class="text-slate-500">Comprobantes a:</span> ${esc(b.correo)}</div>` : ''}</div></div>
+      <div class="flex flex-wrap gap-2"><button class="btn btn-sm" data-act="banco-copiar" data-kind="${k}">${ic('copy')}Copiar</button><button class="btn btn-sm" data-act="ficha-wa" data-kind="${k}">${ic('message-circle')}WhatsApp</button><button class="btn btn-sm" data-act="ficha-print" data-kind="${k}">${ic('printer')}Ficha PDF</button><button class="btn btn-ghost btn-sm" data-act="banco-config" data-kind="${k}" aria-label="Editar cuenta ${T.titulo}">${ic('pencil')}</button></div>
+    </div></div>`;
 }
-function openBancoConfig() {
-  const b = bancoCfg(); formCtx = null;
-  openModal(`${modalHead('Datos bancarios · ventas sin factura', 'Se guardan en tus ajustes y se sincronizan con tu Drive; no se publican en GitHub')}
+function bancoCard() {
+  return `<div class="grid xl:grid-cols-2 gap-3">${bancoCard1('sf')}${bancoCard1('cf')}</div><div class="text-[11px] text-slate-500 -mt-2">En cada cotización y proyecto, el botón ${ic('landmark', 'w-3 h-3 inline')} manda la ficha con el monto y el folio. La app usa la cuenta sin factura si va sin IVA, y la cuenta con factura si lleva IVA.</div>`;
+}
+function openBancoConfig(k = 'sf') {
+  const b = bancoCfg(k), T = BK[k]; formCtx = null; ui.bkKind = k;
+  openModal(`${modalHead(`Cuenta bancaria · ${T.titulo}`, 'Se guarda en tus ajustes y se sincroniza con tu Drive; no se publica en GitHub')}
   <div class="modal-body grid sm:grid-cols-2 gap-3">
-    <label class="block"><span class="lbl">Titular *</span><input class="inp" id="bk_titular" value="${esc(b.titular)}"></label>
+    <div class="sm:col-span-2 rounded-xl ${k === 'sf' ? 'bg-amber-50 text-amber-800' : 'bg-blue-50 text-blue-800'} px-3 py-2 text-[13px] font-semibold">${T.aviso}</div>
+    <label class="block"><span class="lbl">Titular${k === 'cf' ? ' / razón social' : ''} *</span><input class="inp" id="bk_titular" value="${esc(b.titular)}"></label>
     <label class="block"><span class="lbl">Banco *</span><input class="inp" id="bk_banco" value="${esc(b.banco)}"></label>
+    ${k === 'cf' ? `<label class="block sm:col-span-2"><span class="lbl">RFC del titular (el mismo que emite la factura)</span><input class="inp uppercase" id="bk_rfc" maxlength="13" value="${esc(b.rfc)}"><span class="hint" id="bk_rfc_ok"></span></label>` : ''}
     <label class="block sm:col-span-2"><span class="lbl">CLABE interbancaria (18 dígitos) *</span><input class="inp tracking-wide" id="bk_clabe" inputmode="numeric" maxlength="22" value="${esc(fmtClabe(b.clabe))}"><span class="hint" id="bk_clabe_ok"></span></label>
-    <label class="block sm:col-span-2"><span class="lbl">Número de tarjeta (opcional, para depósitos en tienda)</span><input class="inp" id="bk_tarjeta" inputmode="numeric" value="${esc(fmtTarjeta(b.tarjeta))}"></label>
+    <label class="block"><span class="lbl">Número de cuenta (opcional)</span><input class="inp" id="bk_cuenta" inputmode="numeric" value="${esc(b.cuenta)}"></label>
+    <label class="block"><span class="lbl">Tarjeta (opcional, depósitos en tienda)</span><input class="inp" id="bk_tarjeta" inputmode="numeric" value="${esc(fmtTarjeta(b.tarjeta))}"></label>
     <label class="block sm:col-span-2"><span class="lbl">Correo para recibir comprobantes</span><input class="inp" id="bk_correo" type="email" value="${esc(b.correo)}"></label>
-    <label class="block sm:col-span-2"><span class="lbl">Nota para el cliente</span><input class="inp" id="bk_nota" value="${esc(b.nota)}"></label>
-    <label class="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" id="bk_encot" ${b.enCot ? 'checked' : ''}> Incluir los datos bancarios en las cotizaciones sin IVA</label>
+    <label class="block sm:col-span-2"><span class="lbl">Nota para el cliente</span><textarea class="inp" id="bk_nota" rows="2">${esc(b.nota)}</textarea></label>
+    <label class="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" id="bk_encot" ${b.enCot ? 'checked' : ''}> Incluir estos datos en las cotizaciones ${k === 'sf' ? 'sin IVA' : 'con IVA'}</label>
   </div>
-  <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="banco-save">${ic('check')}Guardar</button></div>`, 'lg');
+  <div class="modal-foot">${bancoListo(k) ? `<button class="btn btn-danger mr-auto" data-act="banco-quitar" data-kind="${k}">${ic('trash-2')}Desactivar cuenta</button>` : ''}<button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="banco-save">${ic('check')}Guardar</button></div>`, 'lg');
   const inp = document.getElementById('bk_clabe'), ok = document.getElementById('bk_clabe_ok');
   const chk = () => { const d = inp.value.replace(/\D/g, ''); ok.textContent = !d ? '' : d.length !== 18 ? `${d.length} de 18 dígitos` : clabeValida(d) ? '✓ CLABE válida' : '✗ El dígito verificador no cuadra: revisa la CLABE'; ok.style.color = d.length === 18 && clabeValida(d) ? '#15803d' : '#b91c1c'; };
   inp.addEventListener('input', chk); chk();
+  const ri = document.getElementById('bk_rfc'); if (ri) { const ro = document.getElementById('bk_rfc_ok'); const c2 = () => { const v = ri.value.trim(); ro.textContent = !v ? '' : rfcValido(v) ? '✓ Formato de RFC correcto' : 'Formato: 3-4 letras, 6 dígitos de fecha y 3 de homoclave'; ro.style.color = rfcValido(v) ? '#15803d' : '#b91c1c'; }; ri.addEventListener('input', c2); c2(); }
 }
 Object.assign(H, {
-  'banco-config': () => openBancoConfig(),
+  'banco-config': el => openBancoConfig(el.dataset.kind || 'sf'),
   'banco-save': () => {
-    const g = k => document.getElementById('bk_' + k).value.trim(); const clabe = g('clabe').replace(/\D/g, '');
+    const k = ui.bkKind || 'sf'; const g = id => { const el = document.getElementById('bk_' + id); return el ? el.value.trim() : ''; }; const clabe = g('clabe').replace(/\D/g, '');
     if (!g('titular') || !g('banco')) { toast('Escribe titular y banco', 'error'); return; }
     if (!clabeValida(clabe)) { toast('La CLABE no es válida (18 dígitos con dígito verificador)', 'error'); return; }
-    updateSettings({ banco: { titular: g('titular'), banco: g('banco'), clabe, tarjeta: g('tarjeta').replace(/\D/g, ''), correo: g('correo'), nota: g('nota'), enCot: document.getElementById('bk_encot').checked } });
-    closeModal(); render(); toast('Datos bancarios guardados', 'ok');
+    if (k === 'cf' && g('rfc') && !rfcValido(g('rfc'))) { toast('Revisa el RFC', 'error'); return; }
+    if (k === 'cf' && bancoListo('sf') && bancoCfg('sf').clabe === clabe && !confirm('Es la misma CLABE que la cuenta sin factura. ¿Guardarla así?')) return;
+    updateSettings({ [BK[k].key]: { titular: g('titular'), banco: g('banco'), clabe, cuenta: g('cuenta').replace(/\D/g, ''), tarjeta: g('tarjeta').replace(/\D/g, ''), rfc: g('rfc').toUpperCase(), correo: g('correo'), nota: g('nota'), enCot: document.getElementById('bk_encot').checked } });
+    closeModal(); render(); toast(`Cuenta ${BK[k].titulo} guardada`, 'ok');
   },
-  'banco-copiar': async () => { const t = bancoTexto().replace(/\*/g, ''); try { await navigator.clipboard.writeText(t); toast('Datos copiados', 'ok'); } catch (e) { prompt('Copia los datos:', t); } },
-  'ficha-print': el => { const d = el.dataset; fichaPago({ monto: num(d.monto) || 0, ref: d.ref || '', clienteId: d.cli || '', titulo: d.titulo || '' }); },
-  'ficha-wa': (el, e) => { if (e) e.stopPropagation(); const d = el.dataset; fichaWa({ monto: num(d.monto) || 0, ref: d.ref || '', clienteId: d.cli || '' }); },
-  'ficha-cot': (el, e) => { if (e) e.stopPropagation(); const c = getRec('cotizaciones', el.dataset.id); if (!c) return; if (c.conIVA !== false && !confirm('Esta cotización lleva IVA (venta con factura). La cuenta es solo para ventas sin factura. ¿Generar la ficha de todos modos?')) return; fichaPago({ monto: cotTotals(c).total, ref: c.folio, clienteId: c.clienteId, titulo: c.concepto }); },
-  'ficha-proy': el => { const p = getRec('proyectos', el.dataset.id); if (!p) return; if (p.conIVA !== false && !confirm('Este proyecto lleva IVA (venta con factura). La cuenta es solo para ventas sin factura. ¿Generar la ficha de todos modos?')) return; const saldo = Math.max(0, projTotal(p) - projPaid(p.id)); fichaPago({ monto: saldo, ref: p.folio || p.nombre, clienteId: p.clienteId, titulo: p.nombre }); }
+  'banco-quitar': el => { const k = el.dataset.kind; if (!confirm(`¿Desactivar la cuenta de ${BK[k].titulo}? Dejará de aparecer en fichas y cotizaciones.`)) return; updateSettings({ [BK[k].key]: {} }); closeModal(); render(); toast('Cuenta desactivada'); },
+  'banco-copiar': async el => { const t = bancoTexto({ kind: el.dataset.kind || 'sf' }).replace(/[*_]/g, ''); try { await navigator.clipboard.writeText(t); toast('Datos copiados', 'ok'); } catch (e) { prompt('Copia los datos:', t); } },
+  'ficha-print': el => { const d = el.dataset; fichaPago({ monto: num(d.monto) || 0, ref: d.ref || '', clienteId: d.cli || '', titulo: d.titulo || '', kind: d.kind || 'sf' }); },
+  'ficha-wa': (el, e) => { if (e) e.stopPropagation(); const d = el.dataset; fichaWa({ monto: num(d.monto) || 0, ref: d.ref || '', clienteId: d.cli || '', kind: d.kind || 'sf' }); },
+  'ficha-cot': (el, e) => { if (e) e.stopPropagation(); const c = getRec('cotizaciones', el.dataset.id); if (!c) return; fichaPago({ monto: cotTotals(c).total, ref: c.folio, clienteId: c.clienteId, titulo: c.concepto, kind: bkKind(c.conIVA) }); },
+  'ficha-proy': el => { const p = getRec('proyectos', el.dataset.id); if (!p) return; const saldo = Math.max(0, projTotal(p) - projPaid(p.id)); fichaPago({ monto: saldo, ref: p.folio || p.nombre, clienteId: p.clienteId, titulo: p.nombre, kind: bkKind(p.conIVA) }); }
 });
 </script>
 </body>
