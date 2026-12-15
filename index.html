@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.9.7';
+const APP_VERSION = '1.9.8';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -1005,7 +1005,7 @@ PAGES.ventas = () => {
     ${bancoCard()}
     <div class="flex flex-wrap gap-2 items-center">${searchBox('ventas', 'Buscar folio, concepto o cliente…')}${selectFilter('cot', 'Estado', COT_ESTADOS)}<button class="btn btn-primary" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button></div>
     <div class="card !p-0 overflow-hidden">${cs.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Folio</th><th>Concepto</th><th class="hidden sm:table-cell">Cliente</th><th>Estado</th><th class="text-right">Total</th><th></th></tr></thead><tbody>
-      ${cs.map(c => `<tr class="row-link" data-act="edit-cotizacion" data-id="${c.id}"><td class="whitespace-nowrap"><div class="font-semibold">${esc(c.folio)}</div><div class="text-[11px] text-slate-500">${fmtDate(c.fecha)}</div></td><td class="max-w-[220px]"><div class="truncate">${esc(c.concepto)}</div><div class="sm:hidden text-[11px] text-slate-500 truncate">${esc(clientShort(c))}</div></td><td class="hidden sm:table-cell max-w-[180px] truncate">${esc(clientShort(c))}</td><td>${badge(c.estado, estadoColor(c.estado))}</td><td class="text-right font-semibold whitespace-nowrap">${money(cotTotals(c).total)}</td>
+      ${cs.map(c => `<tr class="row-link" data-act="edit-cotizacion" data-id="${c.id}"><td class="whitespace-nowrap"><div class="font-semibold">${esc(c.folio)}</div><div class="text-[11px] text-slate-500">${fmtDate(c.fecha)}</div></td><td class="max-w-[220px]"><div class="truncate">${esc(c.concepto)}</div><div class="sm:hidden text-[11px] text-slate-500 truncate">${esc(clientShort(c))}</div></td><td class="hidden sm:table-cell max-w-[180px] truncate">${esc(clientShort(c))}</td><td>${badge(c.estado, estadoColor(c.estado))}</td><td class="text-right font-semibold whitespace-nowrap">${cotMoneda(c) === 'MXN' ? money(cotTotals(c).total) : `${esc(cotMon(c)(cotTotals(c).total))}<div class="text-[11px] text-slate-500 font-normal">${money(cotTotals(c).total)}</div>`}</td>
       <td class="text-right whitespace-nowrap">${bancoListo(bkKind(c.conIVA)) ? `<button class="btn btn-ghost btn-sm" data-act="ficha-cot" data-id="${c.id}" title="Ficha de pago (${BK[bkKind(c.conIVA)].titulo})">${ic('landmark')}</button>` : ''}<button class="btn btn-ghost btn-sm" data-act="cot-print" data-id="${c.id}" title="Imprimir / PDF">${ic('printer')}</button><button class="btn btn-ghost btn-sm" data-act="cot-wa" data-id="${c.id}" title="Enviar por WhatsApp">${ic('message-circle')}</button>${c.proyectoId ? `<button class="btn btn-ghost btn-sm" data-act="open-proyecto" data-id="${c.proyectoId}" title="Ver proyecto">${ic('folder-open')}</button>` : `<button class="btn btn-ghost btn-sm" data-act="ql-proj" data-id="${c.id}" title="Vincular a proyecto existente">${ic('link')}</button><button class="btn btn-ghost btn-sm" data-act="cot-convert" data-id="${c.id}" title="Convertir en proyecto nuevo">${ic('arrow-right-left')}</button>`}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Sin cotizaciones.', `<button class="btn btn-primary btn-sm" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button>`)}</div>
   </div>`;
 };
@@ -1555,6 +1555,8 @@ const COT_FIELDS = [
   { k:'estado', label:'Estado', type:'select', options:COT_ESTADOS, def:'Borrador' },
   { k:'entregaDias', label:'Tiempo de entrega (días hábiles)', type:'number', def:10 },
   { k:'conIVA', label:'', type:'checkbox', text:'Agregar IVA', def:true },
+  { k:'moneda', label:'Moneda de la cotización', type:'select', options:['MXN', 'USD', 'EUR', 'JPY', 'BTC'], def:'MXN' },
+  { k:'tipoCambio', label:'Tipo de cambio (pesos por 1 unidad)', type:'number', def:'' },
   { k:'anticipoPct', label:'Anticipo (%) · pago 1 de 2', type:'number', def:50, hint:'El finiquito (pago 2) es el resto. Se usa en las fichas de pago.' },
   { k:'partidas', label:'Partidas', type:'items' },
   { k:'condiciones', label:'Condiciones', type:'textarea', def:'' }
@@ -1563,12 +1565,17 @@ function openCotForm(id, preset = {}) {
   const c = id ? getRec('cotizaciones', id) : null;
   const d = new Date(); d.setDate(d.getDate() + 15);
   const data = c ? { ...c } : { fecha: today(), vigencia: ymd(d), estado:'Borrador', proceso:'Carpintería', conIVA:true, entregaDias:10, condiciones:'Anticipo del 50% para iniciar producción y 50% contra entrega. Precios en MXN. Diseño final sujeto a aprobación del cliente.', ...preset };
+  ui.cotEditing = c ? c.id : null; setTimeout(cotMonedaWire, 0);
   openForm({ title: c ? `Cotización ${c.folio}` : 'Nueva cotización', sub: c ? clientName(c) : 'Folio automático', fields: COT_FIELDS, data, size:'xl',
     onDelete: c ? () => { if (confirm('¿Eliminar esta cotización?')) { removeRec('cotizaciones', c.id); closeModal(); } } : null,
     onSave: v => {
       resolveClient(v);
       if (!v.partidas.length) { toast('Agrega al menos una partida', 'error'); return false; }
       if (!c) v.folio = newCotFolio();
+      v.moneda = MONEDAS[v.moneda] ? v.moneda : 'MXN';
+      if (v.moneda === 'MXN') { v.tipoCambio = ''; v.tcFuente = ''; }
+      else { v.tipoCambio = num(v.tipoCambio); if (!(v.tipoCambio > 0)) { toast(`Falta el tipo de cambio de ${v.moneda}`, 'error'); return false; } v.tcFuente = (document.getElementById('fld_tcFuente_h') || {}).value || 'Capturado a mano'; v.tcFecha = today(); }
+      if (v.condiciones) v.condiciones = v.condiciones.replace(/Precios en (MXN|USD|EUR|JPY|BTC)( \(tipo de cambio indicado\))?/, v.moneda === 'MXN' ? 'Precios en MXN' : `Precios en ${v.moneda} (tipo de cambio indicado)`);
       v.anticipoPct = Math.max(0, Math.min(100, num(v.anticipoPct === '' || v.anticipoPct == null ? 50 : v.anticipoPct)));
       if (v.condiciones) v.condiciones = v.condiciones.replace(/anticipo del\s*\d{1,3}\s*%/i, `Anticipo del ${v.anticipoPct}%`).replace(/(y\s*)\d{1,3}(\s*%\s*contra entrega)/i, `$1${100 - v.anticipoPct}$2`);
       if (v.clienteId && v.estado === 'Enviada') { const cl = getRec('clientes', v.clienteId); if (cl && ['Prospecto', 'Contactado'].includes(cl.etapa)) upsert('clientes', { id:cl.id, etapa:'Cotizado' }, { silent:true }); }
@@ -1589,7 +1596,7 @@ function cotConvert(id) {
 function cotWhatsApp(id) {
   const c = getRec('cotizaciones', id); if (!c) return;
   const t = cotTotals(c); const cl = getRec('clientes', c.clienteId);
-  const txt = `Hola${cl ? ' ' + cl.nombre : ''}, te comparto la cotización ${c.folio} de ${db.settings.empresa}:\n\n*${c.concepto}*\n${(c.partidas || []).map(it => `• ${num(it.cant)} × ${it.desc} — ${money2(num(it.cant) * num(it.pu))}`).join('\n')}\n\nSubtotal: ${money2(t.sub)}${c.conIVA !== false ? `\nIVA: ${money2(t.iva)}` : ''}\n*Total: ${money2(t.total)}*\nEntrega: ${num(c.entregaDias)} días hábiles · Vigencia: ${fmtDate(c.vigencia)}\n\n${c.condiciones || ''}`;
+  const fm = cotMon(c); const txt = `Hola${cl ? ' ' + cl.nombre : ''}, te comparto la cotización ${c.folio} de ${db.settings.empresa}:\n\n*${c.concepto}*\n${(c.partidas || []).map(it => `• ${num(it.cant)} × ${it.desc} — ${fm(num(it.cant) * num(it.pu))}`).join('\n')}\n\nSubtotal: ${fm(t.sub)}${c.conIVA !== false ? `\nIVA: ${fm(t.iva)}` : ''}\n*Total: ${fm(t.total)}*\nEntrega: ${num(c.entregaDias)} días hábiles · Vigencia: ${fmtDate(c.vigencia)}${cotMoneda(c) !== 'MXN' ? `\nTipo de cambio: ${fmtTC(cotMoneda(c), cotTC(c))} · Equivalente: ${money2(t.total)}` : ''}\n\n${c.condiciones || ''}`;
   const bkk = bkKind(c.conIVA); const txtFull = bancoListo(bkk) && bancoCfg(bkk).enCot ? txt + '\n\n*Plan de pagos*\n' + planTexto(planDeCot(c)) + '\n\n' + bancoTexto({ ref: c.folio, kind: bkk }) : txt;
   const phone = cl && cl.telefono ? waNumber(cl.telefono) : '';
   window.open(`https://wa.me/${phone}?text=${encodeURIComponent(txtFull)}`, '_blank', 'noopener');
@@ -3125,17 +3132,18 @@ function brOpen(html) {
 /* ---- Cotización ---- */
 function cotPrint(id) {
   const c = getRec('cotizaciones', id); if (!c) return;
-  const t = cotTotals(c); const cl = getRec('clientes', c.clienteId); const D = brDatos();
+  const t = cotTotals(c); const fm = cotMon(c), mon = cotMoneda(c); const cl = getRec('clientes', c.clienteId); const D = brDatos();
   const body = `
     <div class="panel grid2">
       <div><div class="lbl">Cliente</div><div class="val">${esc(clientName(c))}</div>${cl && (cl.telefono || cl.email) ? `<div class="nota">${esc([cl.telefono, cl.email].filter(Boolean).join(' · '))}</div>` : ''}${cl && cl.rfc ? `<div class="nota">RFC ${esc(cl.rfc)}</div>` : ''}</div>
       <div><div class="lbl">Proyecto</div><div class="val">${esc(c.concepto || '')}</div><div class="nota">${esc(c.proceso || '')}${c.entregaDias ? ` · Entrega en ${num(c.entregaDias)} días hábiles` : ''}</div></div>
     </div>
     <table class="t"><thead><tr><th style="width:8%">#</th><th>Descripción</th><th class="r">Cant.</th><th class="r">P. unitario</th><th class="r">Importe</th></tr></thead><tbody>
-    ${(c.partidas || []).map((it, i) => `<tr><td class="num">${String(i + 1).padStart(2, '0')}</td><td>${esc(it.desc)}</td><td class="r num">${num(it.cant)}</td><td class="r num">${money2(it.pu)}</td><td class="r num">${money2(num(it.cant) * num(it.pu))}</td></tr>`).join('')}
-    <tr class="sum"><td colspan="4" class="r">Subtotal</td><td class="r num">${money2(t.sub)}</td></tr>
-    ${c.conIVA !== false ? `<tr class="sum"><td colspan="4" class="r">IVA ${num(db.settings.iva)} %</td><td class="r num">${money2(t.iva)}</td></tr>` : '<tr class="sum"><td colspan="4" class="r">Precio sin IVA</td><td></td></tr>'}
-    <tr class="total"><td colspan="4" class="r"><b>Total</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${money2(t.total)}</span></td></tr></tbody></table>
+    ${(c.partidas || []).map((it, i) => `<tr><td class="num">${String(i + 1).padStart(2, '0')}</td><td>${esc(it.desc)}</td><td class="r num">${num(it.cant)}</td><td class="r num">${fm(it.pu)}</td><td class="r num">${fm(num(it.cant) * num(it.pu))}</td></tr>`).join('')}
+    <tr class="sum"><td colspan="4" class="r">Subtotal</td><td class="r num">${fm(t.sub)}</td></tr>
+    ${c.conIVA !== false ? `<tr class="sum"><td colspan="4" class="r">IVA ${num(db.settings.iva)} %</td><td class="r num">${fm(t.iva)}</td></tr>` : '<tr class="sum"><td colspan="4" class="r">Precio sin IVA</td><td></td></tr>'}
+    <tr class="total"><td colspan="4" class="r"><b>Total</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${fm(t.total)}</span></td></tr></tbody></table>
+    ${mon !== 'MXN' ? `<div class="panel" style="margin-top:3mm"><div class="lbl">Cotización en ${esc(MONEDAS[mon].n)} (${mon})</div><div class="nota">Tipo de cambio: <b>${esc(fmtTC(mon, cotTC(c)))}</b>${c.tcFuente ? ` · ${esc(c.tcFuente)}` : ''}. Equivalente en pesos: <b>${money2(t.total)}</b>. El pago puede hacerse en pesos al tipo de cambio del día del pago.</div></div>` : ''}
     ${c.condiciones ? `<h2>Condiciones</h2><div class="nota">${esc(c.condiciones)}</div>` : ''}
     <p class="frase">${esc(D.gracias)}</p>
     <div class="nota" style="margin-top:2mm">Para aprobar, responde por WhatsApp al ${esc(D.tel)} con el folio ${esc(c.folio || '')}.</div>${bancoCfg(bkKind(c.conIVA)).enCot ? bancoPanelDoc({ ref: c.folio, kind: bkKind(c.conIVA), plan: planDeCot(c) }) : ''}${brFirmaSola('Atentamente')}`;
@@ -5019,6 +5027,82 @@ Object.assign(H, {
 });
 setTimeout(() => { try { archivoAuto(); } catch (e) { console.warn('archivo', e); } }, 2500);
 setInterval(() => { try { archivoAuto(); } catch (e) {} }, 3600000);
+
+/* =====================================================================
+   MONEDAS v1.9.8 · Cotizaciones en MXN, USD, EUR, JPY o BTC.
+   Los precios se capturan en pesos (base de costos y finanzas); la
+   cotización se presenta en la moneda elegida con el tipo de cambio del
+   día, que queda guardado en la cotización (no cambia al reimprimir).
+   ===================================================================== */
+const MONEDAS = {
+  MXN: { n: 'Pesos mexicanos', dec: 2 },
+  USD: { n: 'Dólares estadounidenses', dec: 2 },
+  EUR: { n: 'Euros', dec: 2 },
+  JPY: { n: 'Yenes japoneses', dec: 0 },
+  BTC: { n: 'Bitcoin', dec: 8 }
+};
+const MONEDA_OPTS = Object.keys(MONEDAS);
+const cotMoneda = c => (c && MONEDAS[c.moneda]) ? c.moneda : 'MXN';
+const cotTC = c => cotMoneda(c) === 'MXN' ? 1 : num(c.tipoCambio);
+function fmtMoneda(v, code) {
+  const M = MONEDAS[code] || MONEDAS.MXN;
+  if (code === 'MXN') return money2(v);
+  if (code === 'BTC') return '₿ ' + num(v).toFixed(8);
+  try { return new Intl.NumberFormat('es-MX', { style: 'currency', currency: code, minimumFractionDigits: M.dec, maximumFractionDigits: M.dec }).format(num(v)); } catch (e) { return code + ' ' + num(v).toFixed(M.dec); }
+}
+/* convierte pesos a la moneda de la cotización */
+function cotMon(c) {
+  const code = cotMoneda(c), tc = cotTC(c);
+  if (code === 'MXN' || !(tc > 0)) return v => money2(v);
+  return v => fmtMoneda(num(v) / tc, code);
+}
+const fmtTC = (code, tc) => code === 'BTC' ? `1 BTC = ${money2(tc)} MXN` : `1 ${code} = $${num(tc).toFixed(num(tc) < 1 ? 6 : 4)} MXN`;
+/* Tipo de cambio del día: dólar, euro y yen de open.er-api.com; bitcoin de CoinGecko. Se guarda una hora. */
+async function tipoCambioHoy(code) {
+  if (code === 'MXN') return { tc: 1 };
+  ui.fxCache = ui.fxCache || {};
+  const hit = ui.fxCache[code]; if (hit && Date.now() - hit.at < 3600000) return hit;
+  let r;
+  if (code === 'BTC') {
+    const j = await (await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=mxn')).json();
+    r = { tc: num(j && j.bitcoin && j.bitcoin.mxn), fuente: 'CoinGecko' };
+  } else {
+    const j = await (await fetch('https://open.er-api.com/v6/latest/MXN')).json();
+    const per = j && j.rates && num(j.rates[code]);
+    r = { tc: per ? 1 / per : 0, fuente: 'ExchangeRate-API' };
+  }
+  if (!(r.tc > 0)) throw new Error('sin dato');
+  r.at = Date.now(); r.fecha = today(); ui.fxCache[code] = r; return r;
+}
+/* En el formulario de cotización: al cambiar la moneda trae el tipo de cambio y muestra el total convertido */
+function cotMonedaWire() {
+  const sel = document.getElementById('fld_moneda'), tcI = document.getElementById('fld_tipoCambio'); if (!sel || !tcI) return;
+  let info = document.getElementById('fxInfo');
+  if (!info) { info = document.createElement('div'); info.id = 'fxInfo'; info.className = 'text-[12px] mt-1'; tcI.parentElement.appendChild(info); }
+  const fuenteI = () => { let h = document.getElementById('fld_tcFuente_h'); if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.id = 'fld_tcFuente_h'; tcI.parentElement.appendChild(h); } return h; };
+  const total = () => { let sub = 0; document.querySelectorAll('#modalRoot .item-row').forEach(r => { sub += num((r.querySelector('[data-it=cant]') || {}).value) * num((r.querySelector('[data-it=pu]') || {}).value); }); const iva = (document.getElementById('fld_conIVA') || {}).checked ? sub * num(db.settings.iva) / 100 : 0; return sub + iva; };
+  const pintar = () => {
+    const code = sel.value; tcI.closest('label, .field, div').style.display = code === 'MXN' ? 'none' : '';
+    if (code === 'MXN') { info.textContent = ''; return; }
+    const tc = num(tcI.value);
+    info.innerHTML = tc > 0 ? `Total ≈ <b>${esc(fmtMoneda(total() / tc, code))}</b> · ${esc(fmtTC(code, tc))}${fuenteI().value ? ' · ' + esc(fuenteI().value) : ' · capturado a mano'}` : '<span class="text-amber-700">Escribe el tipo de cambio (pesos por 1 ' + code + ')</span>';
+  };
+  const traer = async () => {
+    const code = sel.value; if (code === 'MXN') { pintar(); return; }
+    info.textContent = 'Consultando tipo de cambio del día…'; tcI.value = ''; fuenteI().value = '';
+    try { const r = await tipoCambioHoy(code); if (sel.value !== code) return; tcI.value = code === 'BTC' ? Math.round(r.tc) : r.tc < 1 ? Math.round(r.tc * 1e6) / 1e6 : (Math.round(r.tc * 10000) / 10000); fuenteI().value = `${r.fuente} · ${fmtDate(r.fecha)}`; ui.modalDirty = true; }
+    catch (e) { toast('No se pudo consultar el tipo de cambio; escríbelo a mano', 'error', 4000); }
+    pintar();
+  };
+  sel.addEventListener('change', traer);
+  tcI.addEventListener('input', () => { fuenteI().value = ''; pintar(); });
+  document.getElementById('modalRoot').addEventListener('input', e => { if (e.target.closest('.item-row')) pintar(); });
+  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn btn-ghost btn-sm mt-1'; btn.innerHTML = `${ic('refresh-cw')}Actualizar al tipo de cambio de hoy`; btn.addEventListener('click', traer); tcI.parentElement.appendChild(btn);
+  const c = ui.cotEditing && getRec('cotizaciones', ui.cotEditing); if (c && c.tcFuente) fuenteI().value = c.tcFuente;
+  pintar();
+  if (sel.value !== 'MXN' && !(num(tcI.value) > 0)) traer();
+  icons();
+}
 </script>
 </body>
 </html>
