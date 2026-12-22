@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.9.10';
+const APP_VERSION = '1.10.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -134,7 +134,7 @@ const MULTIPART_LIMIT = 5 * 1024 * 1024;        // > 5 MB → subida reanudable
 const TOMBSTONE_TTL = 90 * 24 * 3600 * 1000;     // registros borrados se purgan a los 90 días
 const POLL_MS = 30000;                            // revisión de cambios remotos
 
-const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos','salidas','docsProy'];
+const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos','salidas','docsProy','cfdi'];
 const PROCESOS = ['Router CNC','Láser CO₂','Carpintería','Impresión 3D','Herrería','Mixto'];
 const ETAPAS = ['Cotización','Aprobado','Diseño','Producción','Acabado','Listo para entregar','Entregado','Cancelado'];
 const ETAPAS_TALLER = ['Aprobado','Diseño','Producción','Acabado','Listo para entregar'];
@@ -673,6 +673,7 @@ const NAV = [
   { id:'clientes', label:'Clientes / CRM', icon:'users', group:'Operación' },
   { id:'compras', label:'Compras', icon:'shopping-cart', group:'Operación' },
   { id:'finanzas', label:'Finanzas', icon:'wallet', group:'Operación' },
+  { id:'contabilidad', label:'Contabilidad y facturas', icon:'calculator', group:'Operación' },
   { id:'agenda', label:'Agenda', icon:'calendar-days', group:'Operación' },
   { id:'correo', label:'Bandeja de correo', icon:'mail', group:'Comercial' },
   { id:'catalogo', label:'Catálogo maestro', icon:'package', group:'Comercial' },
@@ -5107,6 +5108,353 @@ function cotMonedaWire() {
   if (sel.value !== 'MXN' && !(num(tcI.value) > 0)) traer();
   icons();
 }
+
+/* =====================================================================
+   CONTABILIDAD Y FACTURAS (v1.10.0) · RESICO persona física
+   Etapa 1: control de CFDI por XML (emitidos, recibidos y complementos
+   de pago), ISR RESICO e IVA del mes, pendientes de facturar/cobrar,
+   reporte para el contador y exportación a Excel.
+   Etapa 2 (pendiente): timbrar desde la app con un PAC.
+   ===================================================================== */
+const RESICO_TABLA = [[25000, 1], [50000, 1.1], [83333.33, 1.5], [208333.33, 2], [3500000, 2.5]];
+const RESICO_LIMITE = 3500000;
+const REGIMENES = { '626':'Régimen Simplificado de Confianza (RESICO)', '612':'Actividades empresariales y profesionales', '601':'General de ley personas morales', '605':'Sueldos y salarios', '621':'Incorporación fiscal' };
+const CFDI_TIPOS = { I:'Ingreso', E:'Nota de crédito', P:'Pago', N:'Nómina', T:'Traslado' };
+const CT_MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const resicoTasa = base => { for (const [h, t] of RESICO_TABLA) if (base <= h) return t; return 2.5; };
+const r2 = n => Math.round(num(n) * 100) / 100;
+const fiscal = () => db.settings.fiscal || {};
+const rfcN = s => String(s || '').trim().toUpperCase();
+const RFC_GENERICOS = ['XAXX010101000', 'XEXX010101000'];
+const cfdiDir = r => { const me = rfcN(fiscal().rfc); if (!me) return 'sin-rfc'; if (rfcN(r.emisorRfc) === me) return 'emitida'; if (rfcN(r.receptorRfc) === me) return 'recibida'; return 'ajena'; };
+const cfdiVig = r => r.estado !== 'Cancelada';
+const cfdiTc = r => (r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX') ? (num(r.tc) || 1) : 1;
+const cfdiYM = s => String(s || '').slice(0, 7);
+const ctMesLabel = ym => { const [y, m] = String(ym).split('-'); return `${CT_MESES[(parseInt(m, 10) || 1) - 1]} ${y}`; };
+const cfdiFolio = r => [r.serie, r.folio].filter(Boolean).join('-') || String(r.uuid || '').slice(0, 8);
+const cfdiContra = r => cfdiDir(r) === 'recibida' ? (r.emisorNombre || r.emisorRfc) : (r.receptorNombre || r.receptorRfc);
+
+/* ---------- Lectura del XML (CFDI 3.3 / 4.0, con complemento de pagos 1.0 / 2.0) ---------- */
+function cfdiParse(text, nombre) {
+  const doc = new DOMParser().parseFromString(String(text).replace(/^\uFEFF/, ''), 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('no es un XML válido');
+  const root = doc.documentElement;
+  if (!root || root.localName !== 'Comprobante') throw new Error('no es un CFDI');
+  const A = (el, k) => el ? (el.getAttribute(k) || '') : '';
+  const kids = (el, name) => el ? Array.from(el.children).filter(c => c.localName === name) : [];
+  const one = (el, name) => kids(el, name)[0] || null;
+  const all = name => Array.from(doc.getElementsByTagNameNS('*', name));
+  const tfd = all('TimbreFiscalDigital')[0];
+  const uuid = rfcN(A(tfd, 'UUID'));
+  if (!uuid) throw new Error('no está timbrado (no tiene folio fiscal UUID)');
+  const em = one(root, 'Emisor'), re = one(root, 'Receptor'), imp = one(root, 'Impuestos');
+  const tot = (wrap, item, code) => kids(one(imp, wrap), item).filter(x => A(x, 'Impuesto') === code).reduce((s, x) => s + num(A(x, 'Importe')), 0);
+  const cs = kids(one(root, 'Conceptos'), 'Concepto');
+  const pagos = [];
+  all('Pago').forEach(p => {
+    const fecha = A(p, 'FechaPago').slice(0, 10), monP = A(p, 'MonedaP') || 'MXN', tcP = num(A(p, 'TipoCambioP')) || 1;
+    kids(p, 'DoctoRelacionado').forEach(d => {
+      const dr = { fecha, uuidDoc: rfcN(A(d, 'IdDocumento')), impPagado: num(A(d, 'ImpPagado')), monedaDR: A(d, 'MonedaDR') || monP, eq: num(A(d, 'EquivalenciaDR')) || 1, tcP, parcialidad: A(d, 'NumParcialidad'), saldoInsoluto: num(A(d, 'ImpSaldoInsoluto')) };
+      const idr = one(d, 'ImpuestosDR');
+      if (idr) {
+        const t = (w, i, code, f) => kids(one(idr, w), i).filter(x => A(x, 'ImpuestoDR') === code).reduce((s, x) => s + num(A(x, f)), 0);
+        Object.assign(dr, { conImp: true, baseDR: t('TrasladosDR', 'TrasladoDR', '002', 'BaseDR'), ivaDR: t('TrasladosDR', 'TrasladoDR', '002', 'ImporteDR'), isrRetDR: t('RetencionesDR', 'RetencionDR', '001', 'ImporteDR'), ivaRetDR: t('RetencionesDR', 'RetencionDR', '002', 'ImporteDR') });
+      }
+      pagos.push(dr);
+    });
+  });
+  const f = A(root, 'Fecha');
+  return {
+    uuid, version: A(root, 'Version'), tipo: A(root, 'TipoDeComprobante'), fecha: f.slice(0, 10), hora: f.slice(11, 16), serie: A(root, 'Serie'), folio: A(root, 'Folio'),
+    emisorRfc: rfcN(A(em, 'Rfc')), emisorNombre: A(em, 'Nombre'), regimenEmisor: A(em, 'RegimenFiscal'),
+    receptorRfc: rfcN(A(re, 'Rfc')), receptorNombre: A(re, 'Nombre'), usoCFDI: A(re, 'UsoCFDI'), regimenReceptor: A(re, 'RegimenFiscalReceptor'),
+    metodoPago: A(root, 'MetodoPago'), formaPago: A(root, 'FormaPago'), moneda: A(root, 'Moneda') || 'MXN', tc: num(A(root, 'TipoCambio')) || 1,
+    subtotal: num(A(root, 'SubTotal')), descuento: num(A(root, 'Descuento')), total: num(A(root, 'Total')),
+    ivaTras: r2(tot('Traslados', 'Traslado', '002')), iepsTras: r2(tot('Traslados', 'Traslado', '003')), isrRet: r2(tot('Retenciones', 'Retencion', '001')), ivaRet: r2(tot('Retenciones', 'Retencion', '002')),
+    conceptos: cs.slice(0, 15).map(c => ({ d: A(c, 'Descripcion').slice(0, 140), c: num(A(c, 'Cantidad')), clave: A(c, 'ClaveProdServ'), imp: num(A(c, 'Importe')) })), nConceptos: cs.length,
+    pagos, archivo: nombre || '', fechaTimbrado: A(tfd, 'FechaTimbrado').slice(0, 10)
+  };
+}
+
+async function cfdiImport(files) {
+  const res = { nuevos: 0, dup: 0, err: [] }, sets = [], nombres = {};
+  for (const fl of files) {
+    if (!/\.xml$/i.test(fl.name)) { res.err.push(`${fl.name}: no es un archivo .xml (si es .zip, descomprímelo primero)`); continue; }
+    try {
+      const r = cfdiParse(await fl.text(), fl.name);
+      sets.push([r.emisorRfc, r.receptorRfc]); nombres[r.emisorRfc] = r.emisorNombre; nombres[r.receptorRfc] = r.receptorNombre;
+      if (list('cfdi').some(x => x.uuid === r.uuid)) { res.dup++; continue; }
+      const cli = list('clientes').find(c => c.rfc && [r.receptorRfc, r.emisorRfc].includes(rfcN(c.rfc)));
+      upsert('cfdi', { ...r, estado: 'Vigente', clienteId: cli ? cli.id : '', proyectoId: '', categoria: '', nota: '' }, { silent: true });
+      res.nuevos++;
+    } catch (e) { res.err.push(`${fl.name}: ${e.message}`); }
+  }
+  commit();
+  toast(`${res.nuevos} factura(s) nueva(s)${res.dup ? ` · ${res.dup} ya estaban` : ''}${res.err.length ? ` · ${res.err.length} con error` : ''}`, res.nuevos ? 'ok' : res.err.length ? 'error' : 'info', 4500);
+  if (res.err.length) setTimeout(() => alert('No se pudieron leer:\n\n' + res.err.slice(0, 15).join('\n') + (res.err.length > 15 ? `\n… y ${res.err.length - 15} más` : '')), 300);
+  if (!fiscal().rfc && sets.length) {
+    const cnt = {}; sets.forEach(s => [...new Set(s)].forEach(x => { if (x && !RFC_GENERICOS.includes(x)) cnt[x] = (cnt[x] || 0) + 1; }));
+    const cand = Object.keys(cnt).filter(k => cnt[k] === sets.length);
+    if (cand.length === 1) { updateSettings({ fiscal: { ...fiscal(), rfc: cand[0], nombre: fiscal().nombre || nombres[cand[0]] || '', regimen: fiscal().regimen || '626' } }); toast(`Tu RFC quedó como ${cand[0]}. Puedes cambiarlo en Datos fiscales.`, 'info', 5000); }
+    else if (cand.length > 1) openRfcPick(cand.map(k => ({ rfc: k, nombre: nombres[k] || '' })));
+  }
+  render();
+}
+function openRfcPick(cands) {
+  openModal(`${modalHead('¿Cuál RFC es el tuyo?', 'Lo necesito para separar lo que emitiste de lo que te facturaron')}
+    <div class="modal-body space-y-2">${cands.map(c => `<button class="btn w-full !justify-start" data-act="fiscal-pick" data-v="${esc(c.rfc)}" data-n="${esc(c.nombre)}">${ic('badge-check')}<span class="font-mono">${esc(c.rfc)}</span><span class="text-slate-500 truncate">${esc(c.nombre)}</span></button>`).join('')}</div>`, 'md');
+}
+function openFiscalConfig() {
+  const f = fiscal();
+  openModal(`${modalHead('Datos fiscales', 'Se usan para clasificar tus facturas y calcular impuestos')}
+    <div class="modal-body space-y-3">
+      <label class="block"><span class="lbl">RFC</span><input class="inp font-mono uppercase" id="fz_rfc" value="${esc(f.rfc || '')}" maxlength="13" placeholder="13 caracteres (persona física)"></label>
+      <label class="block"><span class="lbl">Nombre o razón social (como en tu constancia)</span><input class="inp" id="fz_nombre" value="${esc(f.nombre || '')}"></label>
+      <label class="block"><span class="lbl">Régimen fiscal</span><select class="inp" id="fz_regimen">${Object.entries(REGIMENES).map(([k, v]) => `<option value="${k}" ${(f.regimen || '626') === k ? 'selected' : ''}>${k} · ${esc(v)}</option>`).join('')}</select></label>
+      <label class="block"><span class="lbl">Código postal fiscal</span><input class="inp" id="fz_cp" value="${esc(f.cp || '')}" maxlength="5" inputmode="numeric"></label>
+      <p class="text-[12px] text-slate-500">Si dejas el RFC vacío, se detecta solo al subir tus primeros XML.</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="fiscal-save">${ic('save')}Guardar</button></div>`, 'md');
+}
+
+/* ---------- Cálculo fiscal del mes ---------- */
+function cfdiPagadoDe(uuid) { // complementos vigentes que pagan una factura PPD
+  return list('cfdi').filter(p => p.tipo === 'P' && cfdiVig(p)).flatMap(p => (p.pagos || []).filter(d => d.uuidDoc === uuid).map(d => ({ ...d, pago: p })));
+}
+function cfdiMes(ym) {
+  const cf = list('cfdi'), byU = Object.fromEntries(cf.map(x => [x.uuid, x])), iva = num(db.settings.iva) || 16;
+  const o = { ym, ing: [], gas: [], base: 0, ivaCob: 0, isrRet: 0, ivaRet: 0, gBase: 0, ivaAcr: 0, gIsrRet: 0, gIvaRet: 0, faltan: 0 };
+  const add = (d, row) => { if (d === 'emitida') { o.ing.push(row); o.base += row.base; o.ivaCob += row.iva; o.isrRet += row.isrRet; o.ivaRet += row.ivaRet; } else { o.gas.push(row); o.gBase += row.base; o.ivaAcr += row.iva; o.gIsrRet += row.isrRet; o.gIvaRet += row.ivaRet; } };
+  cf.filter(cfdiVig).forEach(r => {
+    const d = cfdiDir(r); if (d !== 'emitida' && d !== 'recibida') return;
+    const tc = cfdiTc(r);
+    if ((r.tipo === 'I' || r.tipo === 'E') && r.metodoPago !== 'PPD' && cfdiYM(r.fecha) === ym) {
+      const s = r.tipo === 'E' ? -1 : 1;
+      add(d, { r, fecha: r.fecha, base: s * (r.subtotal - r.descuento) * tc, iva: s * r.ivaTras * tc, isrRet: s * r.isrRet * tc, ivaRet: s * r.ivaRet * tc, via: r.tipo === 'E' ? 'Nota de crédito' : 'Pago en una exhibición' });
+    }
+    if (r.tipo === 'I' && r.metodoPago === 'PPD' && d === 'recibida' && isYMD(r.fechaPagoManual) && cfdiYM(r.fechaPagoManual) === ym && !cfdiPagadoDe(r.uuid).length)
+      add(d, { r, fecha: r.fechaPagoManual, base: (r.subtotal - r.descuento) * tc, iva: r.ivaTras * tc, isrRet: r.isrRet * tc, ivaRet: r.ivaRet * tc, via: 'Pagada (fecha capturada)' });
+    if (r.tipo === 'P') (r.pagos || []).forEach(p => {
+      if (cfdiYM(p.fecha) !== ym) return;
+      const inv = byU[p.uuidDoc], conv = (num(p.tcP) || 1) / (num(p.eq) || 1);
+      if (inv && inv.estado === 'Cancelada') return;
+      if (inv && num(inv.total) > 0) { const k = p.impPagado / inv.total; add(d, { r: inv, pago: r, fecha: p.fecha, base: k * (inv.subtotal - inv.descuento) * conv, iva: k * inv.ivaTras * conv, isrRet: k * inv.isrRet * conv, ivaRet: k * inv.ivaRet * conv, via: `Complemento de pago${p.parcialidad ? ' · parcialidad ' + p.parcialidad : ''}` }); return; }
+      o.faltan++;
+      if (p.conImp) add(d, { r: null, pago: r, uuidDoc: p.uuidDoc, fecha: p.fecha, base: p.baseDR * conv, iva: p.ivaDR * conv, isrRet: p.isrRetDR * conv, ivaRet: p.ivaRetDR * conv, via: 'Complemento (falta subir la factura)' });
+      else add(d, { r: null, pago: r, uuidDoc: p.uuidDoc, fecha: p.fecha, base: p.impPagado * conv / (1 + iva / 100), iva: p.impPagado * conv * iva / (100 + iva), isrRet: 0, ivaRet: 0, via: 'Complemento (estimado, falta la factura)', estimado: true });
+    });
+  });
+  ['base', 'ivaCob', 'isrRet', 'ivaRet', 'gBase', 'ivaAcr', 'gIsrRet', 'gIvaRet'].forEach(k => o[k] = r2(o[k]));
+  o.resico = (fiscal().regimen || '626') === '626';
+  o.tasa = resicoTasa(o.base); o.isr = r2(Math.max(0, o.base) * o.tasa / 100); o.isrPagar = r2(Math.max(0, o.isr - o.isrRet));
+  o.ivaPagar = r2(o.ivaCob - o.ivaAcr - o.ivaRet);
+  o.cobrado = r2(o.base + o.ivaCob - o.isrRet - o.ivaRet);
+  o.cobrosFin = r2(list('movimientos').filter(m => m.tipo === 'ingreso' && cfdiYM(m.fecha) === ym).reduce((s, m) => s + num(m.monto), 0));
+  o.sinCfdi = r2(o.cobrosFin - o.cobrado);
+  return o;
+}
+function cfdiPendientes() {
+  const em = list('cfdi').filter(r => cfdiVig(r) && cfdiDir(r) === 'emitida');
+  const ppd = em.filter(r => r.tipo === 'I' && r.metodoPago === 'PPD').map(r => { const pag = cfdiPagadoDe(r.uuid).reduce((s, d) => s + num(d.impPagado), 0); return { r, pag, saldo: r2(r.total - pag) }; }).filter(x => x.saldo > 0.5);
+  const conCfdi = new Set(em.filter(r => r.tipo === 'I' && r.proyectoId).map(r => r.proyectoId));
+  const proy = list('proyectos').filter(p => p.conIVA !== false && p.etapa !== 'Cancelado' && projPaid(p.id) > 0 && !conCfdi.has(p.id))
+    .sort((a, b) => projPaid(b.id) - projPaid(a.id));
+  return { ppd, proy };
+}
+
+/* ---------- Página ---------- */
+PAGES.contabilidad = () => {
+  const f = fiscal(), ym = /^\d{4}-\d{2}$/.test(ui.f.ctMes || '') ? ui.f.ctMes : today().slice(0, 7), anio = ym.slice(0, 4);
+  const tab = ['resumen', 'emitidas', 'recibidas', 'anual'].includes(ui.f.ctTab) ? ui.f.ctTab : 'resumen';
+  const cf = list('cfdi'), M = cfdiMes(ym);
+  const up = `<label class="btn btn-primary cursor-pointer">${ic('upload')}Subir XML<input type="file" accept=".xml,text/xml,application/xml" multiple class="hidden" data-cfdi-up="1"></label>`;
+  const head = `<div class="card flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0"><div class="font-bold">Contabilidad y facturas</div>
+        <div class="text-sm text-slate-500">${f.rfc ? `<span class="font-mono">${esc(f.rfc)}</span> · ${esc(REGIMENES[f.regimen || '626'] || f.regimen)}` : 'Sube tus XML (emitidos y recibidos) y el sistema detecta tu RFC.'} · ${cf.length} CFDI guardados</div></div>
+      <div class="flex flex-wrap gap-2">${up}<button class="btn" data-act="fiscal-config">${ic('id-card')}Datos fiscales</button><button class="btn" data-act="conta-print">${ic('printer')}Reporte para el contador</button><button class="btn" data-act="conta-xls" title="Archivo para Excel; si Excel avisa del formato, elige abrirlo de todas formas">${ic('file-spreadsheet')}Excel</button></div></div>
+    <div class="flex flex-wrap items-center gap-2">
+      ${[['resumen', 'Resumen del mes', 'calculator'], ['emitidas', 'Emitidas', 'arrow-up-right'], ['recibidas', 'Recibidas (gastos)', 'arrow-down-left'], ['anual', `Año ${anio}`, 'calendar-range']].map(([k, l, i]) => `<button class="btn btn-sm ${tab === k ? 'btn-primary' : ''}" data-act="ct-tab" data-v="${k}">${ic(i)}${l}</button>`).join('')}
+      <span class="flex-1"></span><label class="flex items-center gap-2 text-sm text-slate-500">Mes <input type="month" class="inp !w-auto" data-f="ctMes" value="${ym}"></label></div>`;
+  if (!cf.length) return `<div class="space-y-4">${head}<div class="card">${emptyState('Aún no hay facturas. Descarga tus XML del portal del SAT (Factura electrónica › Consultar facturas emitidas y recibidas) o de tu sistema de facturación y súbelos aquí. Puedes subir muchos a la vez.', up)}</div>${ctNotas()}</div>`;
+  let body = '';
+  if (tab === 'resumen') body = ctResumen(M);
+  else if (tab === 'anual') body = ctAnual(anio);
+  else body = ctLista(tab === 'emitidas' ? 'emitida' : 'recibida', ym);
+  return `<div class="space-y-4">${head}${!f.rfc ? `<div class="card !bg-amber-50 text-sm text-amber-800">${ic('alert-triangle')} Falta tu RFC: sin él no puedo separar emitidas de recibidas. <button class="btn btn-sm" data-act="fiscal-config">Capturarlo</button></div>` : ''}${body}</div>`;
+};
+function ctFila(l, v, cls = '') { return `<div class="flex justify-between gap-3 py-1.5 border-b border-slate-100 ${cls}"><span class="text-slate-600">${l}</span><span class="font-semibold tabular-nums whitespace-nowrap">${v}</span></div>`; }
+function ctResumen(M) {
+  const P = cfdiPendientes();
+  const acum = Array.from({ length: parseInt(M.ym.slice(5), 10) }, (_, i) => cfdiMes(`${M.ym.slice(0, 4)}-${pad(i + 1)}`).base).reduce((s, x) => s + x, 0);
+  const pctLim = acum / RESICO_LIMITE * 100;
+  return `
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard(`Ingresos cobrados · ${ctMesLabel(M.ym)}`, money(M.base), 'Sin IVA, con CFDI', 'trending-up', '#15803d')}
+      ${kpiCard(M.resico ? `ISR RESICO (${M.tasa}%)` : 'ISR', M.resico ? money(M.isrPagar) : '—', M.resico ? `${money(M.isr)} − ${money(M.isrRet)} retenido` : 'Cálculo solo para RESICO', 'landmark', '#1d4ed8')}
+      ${kpiCard(M.ivaPagar >= 0 ? 'IVA a pagar' : 'IVA a favor', money(Math.abs(M.ivaPagar)), `Cobrado ${money(M.ivaCob)} · acreditable ${money(M.ivaAcr)}`, 'percent', M.ivaPagar >= 0 ? '#ea580c' : '#15803d')}
+      ${kpiCard('Gastos facturados pagados', money(M.gBase), `${M.gas.length} movimiento(s) · IVA ${money(M.ivaAcr)}`, 'receipt', '#64748b')}
+    </div>
+    ${M.resico && pctLim >= 60 ? `<div class="card !bg-amber-50 text-sm text-amber-800">${ic('alert-triangle')} Llevas ${money(acum)} de ingresos en ${M.ym.slice(0, 4)}: ${pctLim.toFixed(0)}% del tope de RESICO (${money(RESICO_LIMITE)} al año). Si lo rebasas, sales del régimen. Coméntalo con tu contador.</div>` : ''}
+    ${M.sinCfdi > 100 ? `<div class="card !bg-amber-50 text-sm text-amber-800">${ic('alert-triangle')} En Finanzas registraste ${money(M.cobrosFin)} de cobros este mes, y con factura van ${money(M.cobrado)}. Hay unos <b>${money(M.sinCfdi)} sin CFDI</b>. En RESICO todo ingreso debe estar facturado: lo que vendiste sin factura va en una <b>factura global a público en general</b>. (Comparación aproximada: depende de que hayas registrado los cobros en Finanzas.)</div>` : ''}
+    ${M.faltan ? `<div class="card !bg-amber-50 text-sm text-amber-800">${ic('file-question')} ${M.faltan} pago(s) de este mes vienen de complementos cuya factura original no has subido. Sube ese XML para que el cálculo sea exacto.</div>` : ''}
+    <div class="grid lg:grid-cols-2 gap-4">
+      <div class="card"><div class="font-bold mb-2">${ic('landmark')} ISR del mes${M.resico ? ' · RESICO' : ''}</div>
+        ${M.resico ? `${ctFila('Ingresos cobrados (sin IVA)', money2(M.base))}${ctFila('Tasa según tabla (art. 113-E LISR)', M.tasa + ' %')}${ctFila('ISR causado', money2(M.isr))}${ctFila('ISR que te retuvieron personas morales (1.25%)', '− ' + money2(M.isrRet))}${ctFila('ISR a pagar (estimado)', money2(M.isrPagar), 'text-blue-800 !border-b-0 text-base')}
+          <p class="text-[11px] text-slate-400 mt-2">En RESICO no se restan gastos para el ISR: la tasa reducida los sustituye. El pago mensual es definitivo.</p>` : `<p class="text-sm text-slate-500">Tu régimen (${esc(fiscal().regimen)}) calcula el ISR con deducciones y tarifa progresiva; ese cálculo lo hace tu contador. Aquí tienes ingresos, gastos e IVA.</p>`}</div>
+      <div class="card"><div class="font-bold mb-2">${ic('percent')} IVA del mes</div>
+        ${ctFila('IVA cobrado a clientes', money2(M.ivaCob))}${ctFila('IVA acreditable de gastos pagados', '− ' + money2(M.ivaAcr))}${ctFila('IVA que te retuvieron', '− ' + money2(M.ivaRet))}${ctFila(M.ivaPagar >= 0 ? 'IVA a pagar (estimado)' : 'Saldo a favor (estimado)', money2(Math.abs(M.ivaPagar)), (M.ivaPagar >= 0 ? 'text-orange-700' : 'text-green-700') + ' !border-b-0 text-base')}
+        ${M.gIsrRet || M.gIvaRet ? `<p class="text-[12px] text-amber-700 mt-2">${ic('alert-triangle')} Tú retuviste a proveedores ${money2(M.gIsrRet)} de ISR y ${money2(M.gIvaRet)} de IVA: esas retenciones se enteran al SAT.</p>` : ''}
+        <p class="text-[11px] text-slate-400 mt-2">Solo cuenta el IVA de gastos estrictamente necesarios para el negocio y efectivamente pagados.</p></div>
+    </div>
+    <div class="grid lg:grid-cols-2 gap-4">
+      <div class="card !p-0 overflow-hidden"><div class="p-4 pb-2 font-bold">${ic('clock')} Facturas en parcialidades por cobrar</div>
+        ${P.ppd.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Folio</th><th>Cliente</th><th class="text-right">Saldo</th></tr></thead><tbody>${P.ppd.slice(0, 12).map(x => `<tr class="row-link" data-act="cfdi-open" data-id="${x.r.id}"><td class="whitespace-nowrap">${esc(cfdiFolio(x.r))}<div class="text-[11px] text-slate-400">${fmtDate(x.r.fecha)}</div></td><td class="truncate max-w-[200px]">${esc(cfdiContra(x.r))}</td><td class="text-right tabular-nums">${money2(x.saldo)}${x.r.moneda !== 'MXN' ? ' ' + esc(x.r.moneda) : ''}</td></tr>`).join('')}</tbody></table></div><p class="px-4 pb-3 text-[11px] text-slate-400">Cuando te paguen, emite el complemento de pago y sube su XML.</p>` : `<p class="px-4 pb-4 text-sm text-slate-500">Ninguna pendiente.</p>`}</div>
+      <div class="card !p-0 overflow-hidden"><div class="p-4 pb-2 font-bold">${ic('file-warning')} Proyectos con IVA cobrados sin factura vinculada</div>
+        ${P.proy.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Proyecto</th><th class="text-right">Cobrado</th></tr></thead><tbody>${P.proy.slice(0, 12).map(p => `<tr class="row-link" data-act="open-proyecto" data-id="${p.id}"><td><div class="truncate max-w-[260px]">${esc(p.folio ? p.folio + ' · ' : '')}${esc(p.nombre || p.titulo || '')}</div><div class="text-[11px] text-slate-400">${esc(clientName(p))}</div></td><td class="text-right tabular-nums">${money(projPaid(p.id))}</td></tr>`).join('')}</tbody></table></div><p class="px-4 pb-3 text-[11px] text-slate-400">Si ya la emitiste, ábrela en Emitidas y elige el proyecto.</p>` : `<p class="px-4 pb-4 text-sm text-slate-500">Todo lo cobrado con IVA tiene factura vinculada.</p>`}</div>
+    </div>
+    ${ctTablaMov('Ingresos del mes', M.ing)}${ctTablaMov('Gastos facturados pagados en el mes', M.gas)}
+    ${ctNotas()}`;
+}
+function ctTablaMov(titulo, rows) {
+  if (!rows.length) return '';
+  const t = k => r2(rows.reduce((s, x) => s + x[k], 0));
+  return `<div class="card !p-0 overflow-hidden"><div class="p-4 pb-2 font-bold">${titulo}</div><div class="scroll-x"><table class="tbl"><thead><tr><th>Fecha</th><th>Folio</th><th>Cliente / proveedor</th><th class="hidden md:table-cell">Cómo cuenta</th><th class="text-right">Base</th><th class="text-right">IVA</th><th class="text-right hidden sm:table-cell">Retenciones</th></tr></thead><tbody>
+    ${rows.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(x => { const r = x.r || x.pago; return `<tr class="row-link" data-act="cfdi-open" data-id="${r.id}"><td class="whitespace-nowrap">${fmtDateShort(x.fecha)}</td><td class="whitespace-nowrap">${x.r ? esc(cfdiFolio(x.r)) : `<span class="text-amber-700">${esc(String(x.uuidDoc).slice(0, 8))}…</span>`}</td><td class="truncate max-w-[220px]">${esc(cfdiContra(r))}</td><td class="hidden md:table-cell text-[12px] text-slate-500">${esc(x.via)}</td><td class="text-right tabular-nums">${money2(x.base)}</td><td class="text-right tabular-nums">${money2(x.iva)}</td><td class="text-right tabular-nums hidden sm:table-cell">${x.isrRet || x.ivaRet ? money2(x.isrRet + x.ivaRet) : '—'}</td></tr>`; }).join('')}
+    <tr class="font-bold"><td colspan="3">Total</td><td class="hidden md:table-cell"></td><td class="text-right tabular-nums">${money2(t('base'))}</td><td class="text-right tabular-nums">${money2(t('iva'))}</td><td class="text-right tabular-nums hidden sm:table-cell">${money2(t('isrRet') + t('ivaRet'))}</td></tr></tbody></table></div></div>`;
+}
+function ctLista(dir, ym) {
+  const alc = ui.f.ctAlc === 'anio' ? 'anio' : 'mes', tipo = ui.f.ctTipo || '';
+  const rows = list('cfdi').filter(r => cfdiDir(r) === dir && (alc === 'anio' ? r.fecha.slice(0, 4) === ym.slice(0, 4) : cfdiYM(r.fecha) === ym) && (!tipo || r.tipo === tipo)
+    && matchQ('cfdi', cfdiFolio(r), r.uuid, r.emisorNombre, r.receptorNombre, r.emisorRfc, r.receptorRfc, (getRec('proyectos', r.proyectoId) || {}).nombre || '', ...(r.conceptos || []).map(c => c.d)))
+    .sort((a, b) => String(b.fecha + b.hora).localeCompare(String(a.fecha + a.hora)));
+  const vig = rows.filter(cfdiVig).filter(r => r.tipo === 'I'), sum = k => vig.reduce((s, r) => s + num(r[k]) * cfdiTc(r), 0);
+  const sinDir = dir === 'emitida' ? list('cfdi').filter(r => ['ajena', 'sin-rfc'].includes(cfdiDir(r))).length : 0;
+  return `<div class="flex flex-wrap gap-2 items-center">${searchBox('cfdi', 'Buscar folio, cliente, proveedor, RFC, concepto o proyecto…')}
+      <select data-f="ctAlc" class="inp !w-auto"><option value="mes">${esc(ctMesLabel(ym))}</option><option value="anio" ${alc === 'anio' ? 'selected' : ''}>Todo ${ym.slice(0, 4)}</option></select>
+      <select data-f="ctTipo" class="inp !w-auto"><option value="">Todos los tipos</option>${Object.entries(CFDI_TIPOS).map(([k, v]) => `<option value="${k}" ${tipo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    ${sinDir ? `<div class="card !bg-amber-50 text-sm text-amber-800">${ic('alert-triangle')} ${sinDir} XML no son tuyos (ni los emitiste ni te los facturaron con tu RFC). Revisa tu RFC en Datos fiscales.</div>` : ''}
+    <div class="grid grid-cols-3 gap-3">${kpiCard(dir === 'emitida' ? 'Facturado (sin IVA)' : 'Gastos (sin IVA)', money(sum('subtotal') - sum('descuento')), `${vig.length} factura(s) de ingreso vigentes`, dir === 'emitida' ? 'arrow-up-right' : 'arrow-down-left', dir === 'emitida' ? '#15803d' : '#64748b')}${kpiCard('IVA', money(sum('ivaTras')), dir === 'emitida' ? 'Trasladado' : 'Pagado a proveedores', 'percent', '#ea580c')}${kpiCard('Total', money(sum('total')), rows.filter(r => !cfdiVig(r)).length + ' cancelada(s) fuera del total', 'sigma', '#1d4ed8')}</div>
+    <div class="card !p-0 overflow-hidden">${rows.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Fecha</th><th>Folio</th><th>${dir === 'emitida' ? 'Cliente' : 'Proveedor'}</th><th class="hidden md:table-cell">${dir === 'emitida' ? 'Proyecto' : 'Categoría'}</th><th class="hidden sm:table-cell">Tipo</th><th class="text-right">Total</th></tr></thead><tbody>
+      ${rows.map(r => { const pj = getRec('proyectos', r.proyectoId); const cxl = !cfdiVig(r);
+        return `<tr class="row-link ${cxl ? 'opacity-50' : ''}" data-act="cfdi-open" data-id="${r.id}"><td class="whitespace-nowrap">${fmtDateShort(r.fecha)}</td><td class="whitespace-nowrap">${esc(cfdiFolio(r))}${cxl ? ' <span class="text-red-600 text-[11px] font-semibold">CANCELADA</span>' : ''}</td><td><div class="truncate max-w-[240px]">${esc(cfdiContra(r))}</div><div class="text-[11px] text-slate-400 truncate max-w-[240px]">${esc((r.conceptos || [])[0] ? r.conceptos[0].d : '')}</div></td>
+          <td class="hidden md:table-cell text-sm">${dir === 'emitida' ? (pj ? esc(pj.folio || pj.nombre || '') : '<span class="text-slate-400">—</span>') : esc(r.categoria || '—')}</td>
+          <td class="hidden sm:table-cell text-[12px]">${esc(CFDI_TIPOS[r.tipo] || r.tipo)}${r.tipo === 'I' ? ' · ' + esc(r.metodoPago || 'PUE') : ''}</td><td class="text-right tabular-nums whitespace-nowrap">${r.tipo === 'P' ? money2((r.pagos || []).reduce((s, p) => s + p.impPagado, 0)) : money2(r.total)}${r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX' ? ' ' + esc(r.moneda) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : emptyState('No hay facturas en este periodo.')}</div>`;
+}
+function ctAnual(anio) {
+  const ms = Array.from({ length: 12 }, (_, i) => cfdiMes(`${anio}-${pad(i + 1)}`));
+  const T = k => r2(ms.reduce((s, m) => s + m[k], 0));
+  const acum = T('base');
+  return `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard(`Ingresos ${anio}`, money(acum), 'Cobrados, sin IVA', 'trending-up', '#15803d')}
+      ${kpiCard('ISR RESICO del año', money(T('isrPagar')), `Retenido ${money(T('isrRet'))}`, 'landmark', '#1d4ed8')}
+      ${kpiCard('IVA neto del año', money(T('ivaPagar')), 'Suma de los meses (los saldos a favor restan)', 'percent', '#ea580c')}
+      ${kpiCard('Tope RESICO', (acum / RESICO_LIMITE * 100).toFixed(1) + ' %', `de ${money(RESICO_LIMITE)}`, 'gauge', acum > RESICO_LIMITE * 0.8 ? '#dc2626' : '#64748b')}
+    </div>
+    <div class="card !p-0 overflow-hidden"><div class="scroll-x"><table class="tbl"><thead><tr><th>Mes</th><th class="text-right">Ingresos</th><th class="text-right">Tasa</th><th class="text-right">ISR a pagar</th><th class="text-right">IVA cobrado</th><th class="text-right">IVA acreditable</th><th class="text-right">IVA neto</th></tr></thead><tbody>
+      ${ms.map(m => `<tr class="row-link" data-act="ct-ir-mes" data-v="${m.ym}"><td class="capitalize">${esc(CT_MESES[parseInt(m.ym.slice(5), 10) - 1])}</td><td class="text-right tabular-nums">${m.base ? money2(m.base) : '—'}</td><td class="text-right">${m.base ? m.tasa + '%' : ''}</td><td class="text-right tabular-nums">${m.base ? money2(m.isrPagar) : '—'}</td><td class="text-right tabular-nums">${m.ivaCob ? money2(m.ivaCob) : '—'}</td><td class="text-right tabular-nums">${m.ivaAcr ? money2(m.ivaAcr) : '—'}</td><td class="text-right tabular-nums ${m.ivaPagar < 0 ? 'text-green-700' : ''}">${m.ivaCob || m.ivaAcr ? money2(m.ivaPagar) : '—'}</td></tr>`).join('')}
+      <tr class="font-bold"><td>Total</td><td class="text-right tabular-nums">${money2(acum)}</td><td></td><td class="text-right tabular-nums">${money2(T('isrPagar'))}</td><td class="text-right tabular-nums">${money2(T('ivaCob'))}</td><td class="text-right tabular-nums">${money2(T('ivaAcr'))}</td><td class="text-right tabular-nums">${money2(T('ivaPagar'))}</td></tr></tbody></table></div></div>
+    <p class="text-[12px] text-slate-500">En RESICO cada mes es definitivo: la tasa sale de lo cobrado en ese mes, no del acumulado.</p>`;
+}
+function ctNotas() {
+  return `<div class="grid lg:grid-cols-2 gap-4">
+    <div class="card text-sm text-slate-600"><div class="font-bold text-slate-800 mb-1">${ic('book-open')} ¿Y la contabilidad electrónica?</div>
+      Como persona física en RESICO estás relevado de enviar catálogo de cuentas, balanza y pólizas al SAT (regla 2.8.1.5 de la Resolución Miscelánea 2026); tu obligación es registrar ingresos y gastos y conservar los CFDI y estados de cuenta. Este módulo lleva ese registro. Confírmalo con tu contador.</div>
+    <div class="card text-sm text-slate-600"><div class="font-bold text-slate-800 mb-1">${ic('stamp')} Etapa 2 · timbrar desde aquí</div>
+      Por ahora timbras en tu portal y subes el XML. Para emitir facturas desde la app se necesita: una cuenta con un PAC (Facturama, Facturapi u otro), tus sellos digitales (CSD) cargados en el PAC y un pequeño servidor intermedio, porque las llaves del PAC no pueden quedar en una página pública.</div>
+  </div>
+  <p class="text-[11px] text-slate-400">Los importes son estimaciones con base en los XML que subiste; tu contador valida la declaración.</p>`;
+}
+
+/* ---------- Detalle de un CFDI ---------- */
+function openCfdi(id) {
+  const r = getRec('cfdi', id); if (!r) return;
+  const d = cfdiDir(r), tc = cfdiTc(r), mon = r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX' ? ` ${r.moneda}` : '';
+  const pags = r.tipo === 'I' && r.metodoPago === 'PPD' ? cfdiPagadoDe(r.uuid) : [];
+  const projs = list('proyectos').filter(p => !p.archivadoAnio || p.id === r.proyectoId).sort((a, b) => String(b.createdAt || 0).localeCompare(String(a.createdAt || 0)));
+  const byU = Object.fromEntries(list('cfdi').map(x => [x.uuid, x]));
+  openModal(`${modalHead(`${CFDI_TIPOS[r.tipo] || r.tipo} ${cfdiFolio(r)}`, `${d === 'emitida' ? 'Emitida a' : d === 'recibida' ? 'Recibida de' : 'Entre'} ${cfdiContra(r)} · ${fmtDate(r.fecha)}`)}
+    <div class="modal-body space-y-4">
+      <div class="grid sm:grid-cols-2 gap-x-6 text-sm">
+        ${ctFila('Emisor', `${esc(r.emisorNombre)} <span class="font-mono text-[11px]">${esc(r.emisorRfc)}</span>`)}${ctFila('Receptor', `${esc(r.receptorNombre)} <span class="font-mono text-[11px]">${esc(r.receptorRfc)}</span>`)}
+        ${ctFila('Folio fiscal', `<span class="font-mono text-[11px]">${esc(r.uuid)}</span>`)}${ctFila('Método / forma de pago', esc([r.metodoPago, r.formaPago].filter(Boolean).join(' · ') || '—'))}
+        ${r.tipo !== 'P' ? ctFila('Subtotal', money2(r.subtotal) + mon) + (r.descuento ? ctFila('Descuento', '− ' + money2(r.descuento) + mon) : '') + ctFila('IVA trasladado', money2(r.ivaTras) + mon) + (r.isrRet ? ctFila('ISR retenido', '− ' + money2(r.isrRet) + mon) : '') + (r.ivaRet ? ctFila('IVA retenido', '− ' + money2(r.ivaRet) + mon) : '') + ctFila('Total', money2(r.total) + mon) : ''}
+        ${tc !== 1 ? ctFila('Tipo de cambio', money2(tc)) : ''}${ctFila('Uso CFDI', esc(r.usoCFDI || '—'))}
+      </div>
+      ${(r.conceptos || []).length ? `<div><div class="lbl">Conceptos${r.nConceptos > r.conceptos.length ? ` (primeros ${r.conceptos.length} de ${r.nConceptos})` : ''}</div><table class="tbl text-sm"><tbody>${r.conceptos.map(c => `<tr><td class="w-12 text-right tabular-nums">${c.c}</td><td>${esc(c.d)}<div class="text-[11px] text-slate-400">${esc(c.clave)}</div></td><td class="text-right tabular-nums">${money2(c.imp)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      ${r.tipo === 'P' ? `<div><div class="lbl">Facturas que paga</div><table class="tbl text-sm"><tbody>${(r.pagos || []).map(p => { const inv = byU[p.uuidDoc]; return `<tr ${inv ? `class="row-link" data-act="cfdi-open" data-id="${inv.id}"` : ''}><td>${fmtDateShort(p.fecha)}</td><td>${inv ? esc(cfdiFolio(inv)) : `<span class="text-amber-700 font-mono text-[11px]">${esc(p.uuidDoc)} · XML no subido</span>`}${p.parcialidad ? `<div class="text-[11px] text-slate-400">Parcialidad ${esc(p.parcialidad)} · saldo ${money2(p.saldoInsoluto)}</div>` : ''}</td><td class="text-right tabular-nums">${money2(p.impPagado)} ${esc(p.monedaDR || '')}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
+      ${r.tipo === 'I' && r.metodoPago === 'PPD' ? `<div><div class="lbl">Pagos recibidos (complementos)</div>${pags.length ? `<table class="tbl text-sm"><tbody>${pags.map(p => `<tr class="row-link" data-act="cfdi-open" data-id="${p.pago.id}"><td>${fmtDateShort(p.fecha)}</td><td>${esc(cfdiFolio(p.pago))}</td><td class="text-right tabular-nums">${money2(p.impPagado)}</td></tr>`).join('')}</tbody></table>` : '<p class="text-sm text-slate-500">Sin complementos de pago todavía.</p>'}
+        <p class="text-sm mt-1">Saldo: <b>${money2(r.total - pags.reduce((s, p) => s + p.impPagado, 0))}${mon}</b></p></div>` : ''}
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block"><span class="lbl">Estado en el SAT</span><select class="inp" id="cf_estado"><option ${cfdiVig(r) ? 'selected' : ''}>Vigente</option><option ${!cfdiVig(r) ? 'selected' : ''}>Cancelada</option></select></label>
+        <label class="block"><span class="lbl">Proyecto</span><select class="inp" id="cf_proy"><option value="">— Sin proyecto —</option>${projs.map(p => `<option value="${p.id}" ${p.id === r.proyectoId ? 'selected' : ''}>${esc((p.folio ? p.folio + ' · ' : '') + (p.nombre || p.titulo || ''))}${p.clienteId && p.clienteId === r.clienteId ? ' ★' : ''}</option>`).join('')}</select></label>
+        ${d === 'recibida' ? `<label class="block"><span class="lbl">Categoría del gasto</span><select class="inp" id="cf_cat"><option value="">—</option>${MOV_CATS.egreso.map(c => `<option ${r.categoria === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : ''}
+        ${d === 'recibida' && r.tipo === 'I' && r.metodoPago === 'PPD' ? `<label class="block"><span class="lbl">Fecha en que la pagaste (si el proveedor no manda complemento)</span><input type="date" class="inp" id="cf_fpago" value="${esc(r.fechaPagoManual || '')}"></label>` : ''}
+        <label class="block sm:col-span-2"><span class="lbl">Nota</span><input class="inp" id="cf_nota" value="${esc(r.nota || '')}"></label>
+      </div>
+      <p class="text-[11px] text-slate-400">Archivo: ${esc(r.archivo || '—')} · Guarda tus XML originales: aquí solo se conservan sus datos.</p>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost text-red-600 mr-auto" data-act="cfdi-del" data-id="${r.id}">${ic('trash-2')}Quitar</button><button class="btn" data-act="modal-close">Cerrar</button><button class="btn btn-primary" data-act="cfdi-save" data-id="${r.id}">${ic('save')}Guardar</button></div>`, 'lg');
+}
+
+/* ---------- Reporte para el contador y Excel ---------- */
+function ctReporte() {
+  const ym = /^\d{4}-\d{2}$/.test(ui.f.ctMes || '') ? ui.f.ctMes : today().slice(0, 7), M = cfdiMes(ym), f = fiscal();
+  const fila = (l, v, b) => `<tr${b ? ' class="total"' : ''}><td>${l}</td><td class="r num">${b ? `<b>${v}</b>` : v}</td></tr>`;
+  const tabla = (tit, rows) => rows.length ? `<h2>${tit}</h2><table class="t"><thead><tr><th>Fecha</th><th>Folio</th><th>Cliente / proveedor</th><th class="r">Base</th><th class="r">IVA</th><th class="r">Ret.</th></tr></thead><tbody>${rows.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(x => { const r = x.r || x.pago; return `<tr><td>${fmtDate(x.fecha)}</td><td class="num">${x.r ? esc(cfdiFolio(x.r)) : esc(String(x.uuidDoc).slice(0, 8)) + '…'}</td><td>${esc(cfdiContra(r))}</td><td class="r num">${money2(x.base)}</td><td class="r num">${money2(x.iva)}</td><td class="r num">${x.isrRet || x.ivaRet ? money2(x.isrRet + x.ivaRet) : '—'}</td></tr>`; }).join('')}<tr class="total"><td colspan="3"><b>Total</b></td><td class="r num"><b>${money2(rows.reduce((s, x) => s + x.base, 0))}</b></td><td class="r num"><b>${money2(rows.reduce((s, x) => s + x.iva, 0))}</b></td><td class="r num"><b>${money2(rows.reduce((s, x) => s + x.isrRet + x.ivaRet, 0))}</b></td></tr></tbody></table>` : '';
+  const body = `<div class="panel"><div class="lbl">Contribuyente</div><div class="val">${esc(f.nombre || '—')}</div><div class="nota">RFC ${esc(f.rfc || '—')} · ${esc(REGIMENES[f.regimen || '626'] || '')}</div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6mm;margin-top:4mm">
+      <div>${M.resico ? `<h2>ISR · RESICO</h2><table class="t"><tbody>${fila('Ingresos cobrados (sin IVA)', money2(M.base))}${fila('Tasa (art. 113-E LISR)', M.tasa + ' %')}${fila('ISR causado', money2(M.isr))}${fila('ISR retenido por personas morales', money2(M.isrRet))}${fila('ISR a pagar', money2(M.isrPagar), 1)}</tbody></table>` : `<h2>Ingresos</h2><table class="t"><tbody>${fila('Ingresos cobrados (sin IVA)', money2(M.base))}${fila('Gastos facturados pagados (sin IVA)', money2(M.gBase))}</tbody></table>`}</div>
+      <div><h2>IVA</h2><table class="t"><tbody>${fila('IVA cobrado', money2(M.ivaCob))}${fila('IVA acreditable', money2(M.ivaAcr))}${fila('IVA retenido por clientes', money2(M.ivaRet))}${fila(M.ivaPagar >= 0 ? 'IVA a pagar' : 'Saldo a favor', money2(Math.abs(M.ivaPagar)), 1)}</tbody></table>
+        ${M.gIsrRet || M.gIvaRet ? `<p class="nota">Retenciones hechas a proveedores: ISR ${money2(M.gIsrRet)} · IVA ${money2(M.gIvaRet)}</p>` : ''}</div>
+    </div>
+    ${tabla('Ingresos cobrados', M.ing)}${tabla('Gastos facturados pagados', M.gas)}
+    ${M.sinCfdi > 100 ? `<p class="nota"><b>Aviso:</b> cobros registrados sin CFDI en el mes por aprox. ${money2(M.sinCfdi)}; requieren factura global a público en general.</p>` : ''}
+    <p class="nota" style="margin-top:4mm">Cálculo estimado a partir de los XML cargados en el Centro de Control. Sujeto a revisión del contador.</p>`;
+  brOpen(brDoc({ title: `Reporte fiscal ${ym}`, kicker: 'Reporte fiscal mensual', h1: `Impuestos de ${ctMesLabel(ym)}`, folio: [`RF-${ym}`, `Emitido: ${fmtDate(today())}`], body, dot: false }));
+}
+function xlsWorkbook(sheets) {
+  const c = (v, h) => (typeof v === 'number' && isFinite(v) && !h) ? `<Cell><Data ss:Type="Number">${Math.round(v * 100) / 100}</Data></Cell>` : `<Cell${h ? ' ss:StyleID="h"' : ''}><Data ss:Type="String">${esc(v ?? '')}</Data></Cell>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<?mso-application progid="Excel.Sheet"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="h"><Font ss:Bold="1"/><Interior ss:Color="#DCE6F2" ss:Pattern="Solid"/></Style></Styles>${sheets.map(s => `<Worksheet ss:Name="${esc(s.name.replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31))}"><Table>${s.rows.map((r, i) => `<Row>${r.map(v => c(v, i === 0 && s.head !== false)).join('')}</Row>`).join('')}</Table></Worksheet>`).join('')}</Workbook>`;
+}
+function ctExcel() {
+  const ym = /^\d{4}-\d{2}$/.test(ui.f.ctMes || '') ? ui.f.ctMes : today().slice(0, 7), anio = ym.slice(0, 4), M = cfdiMes(ym);
+  const mov = rows => [['Fecha', 'Folio', 'UUID', 'Cliente / proveedor', 'RFC', 'Cómo cuenta', 'Base', 'IVA', 'ISR retenido', 'IVA retenido'], ...rows.map(x => { const r = x.r || x.pago, dir = cfdiDir(r); return [x.fecha, x.r ? cfdiFolio(x.r) : '', x.r ? x.r.uuid : x.uuidDoc, cfdiContra(r), dir === 'recibida' ? r.emisorRfc : r.receptorRfc, x.via, x.base, x.iva, x.isrRet, x.ivaRet]; })];
+  const meses = Array.from({ length: 12 }, (_, i) => cfdiMes(`${anio}-${pad(i + 1)}`));
+  const todos = list('cfdi').filter(r => String(r.fecha).slice(0, 4) === anio).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  download(`contabilidad_${ym}.xls`, xlsWorkbook([
+    { name: `Resumen ${ym}`, head: false, rows: [['Reporte fiscal', ctMesLabel(ym)], ['RFC', fiscal().rfc || ''], ['Régimen', REGIMENES[fiscal().regimen || '626'] || ''], [], ['Ingresos cobrados (sin IVA)', M.base], ['Tasa ISR RESICO %', M.tasa], ['ISR causado', M.isr], ['ISR retenido', M.isrRet], ['ISR a pagar', M.isrPagar], [], ['IVA cobrado', M.ivaCob], ['IVA acreditable', M.ivaAcr], ['IVA retenido', M.ivaRet], ['IVA a pagar (negativo = a favor)', M.ivaPagar], [], ['Gastos facturados pagados (sin IVA)', M.gBase], ['Cobros en Finanzas sin CFDI (aprox.)', Math.max(0, M.sinCfdi)]] },
+    { name: `Ingresos ${ym}`, rows: mov(M.ing) }, { name: `Gastos ${ym}`, rows: mov(M.gas) },
+    { name: `Año ${anio}`, rows: [['Mes', 'Ingresos', 'Tasa %', 'ISR causado', 'ISR retenido', 'ISR a pagar', 'IVA cobrado', 'IVA acreditable', 'IVA retenido', 'IVA neto'], ...meses.map(m => [ctMesLabel(m.ym), m.base, m.base ? m.tasa : 0, m.isr, m.isrRet, m.isrPagar, m.ivaCob, m.ivaAcr, m.ivaRet, m.ivaPagar])] },
+    { name: `CFDI ${anio}`, rows: [['Fecha', 'Tipo', 'Dirección', 'Serie-folio', 'UUID', 'RFC emisor', 'Emisor', 'RFC receptor', 'Receptor', 'Método', 'Forma', 'Moneda', 'TC', 'Subtotal', 'Descuento', 'IVA', 'ISR ret.', 'IVA ret.', 'Total', 'Estado', 'Proyecto', 'Categoría'], ...todos.map(r => [r.fecha, CFDI_TIPOS[r.tipo] || r.tipo, cfdiDir(r), cfdiFolio(r), r.uuid, r.emisorRfc, r.emisorNombre, r.receptorRfc, r.receptorNombre, r.metodoPago, r.formaPago, r.moneda, r.tc, r.subtotal, r.descuento, r.ivaTras, r.isrRet, r.ivaRet, r.tipo === 'P' ? (r.pagos || []).reduce((s, p) => s + p.impPagado, 0) : r.total, r.estado, (getRec('proyectos', r.proyectoId) || {}).folio || '', r.categoria || ''])] }
+  ]), 'application/vnd.ms-excel');
+  toast('Excel descargado', 'ok');
+}
+
+document.addEventListener('change', e => { const t = e.target; if (t && t.dataset && t.dataset.cfdiUp && t.files && t.files.length) { const fs = Array.from(t.files); t.value = ''; cfdiImport(fs); } });
+Object.assign(H, {
+  'ct-tab': el => { ui.f.ctTab = el.dataset.v; saveUI(); render(); },
+  'ct-ir-mes': el => { ui.f.ctMes = el.dataset.v; ui.f.ctTab = 'resumen'; saveUI(); render(); },
+  'cfdi-open': (el, e) => { if (e) e.stopPropagation(); openCfdi(el.dataset.id); },
+  'cfdi-save': el => {
+    const r = getRec('cfdi', el.dataset.id); if (!r) return; const v = id => { const x = document.getElementById(id); return x ? x.value : undefined; };
+    const patch = { id: r.id, estado: v('cf_estado') || 'Vigente', proyectoId: v('cf_proy') || '', nota: v('cf_nota') || '' };
+    if (v('cf_cat') !== undefined) patch.categoria = v('cf_cat'); if (v('cf_fpago') !== undefined) patch.fechaPagoManual = v('cf_fpago');
+    const pj = getRec('proyectos', patch.proyectoId); if (pj && pj.clienteId && !r.clienteId) patch.clienteId = pj.clienteId;
+    upsert('cfdi', patch); closeModal(); toast('Factura actualizada', 'ok'); render();
+  },
+  'cfdi-del': el => { const r = getRec('cfdi', el.dataset.id); if (!r || !confirm(`¿Quitar ${cfdiFolio(r)} del sistema? Tu XML original no se borra; lo puedes volver a subir.`)) return; removeRec('cfdi', r.id); closeModal(); toast('Quitada', 'ok'); render(); },
+  'fiscal-config': () => openFiscalConfig(),
+  'fiscal-pick': el => { updateSettings({ fiscal: { ...fiscal(), rfc: el.dataset.v, nombre: fiscal().nombre || el.dataset.n || '', regimen: fiscal().regimen || '626' } }); closeModal(); toast('RFC guardado', 'ok'); render(); },
+  'fiscal-save': () => {
+    const rfc = rfcN(document.getElementById('fz_rfc').value).replace(/\s/g, '');
+    if (rfc && !/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(rfc)) { toast('El RFC no tiene un formato válido', 'error'); return; }
+    updateSettings({ fiscal: { rfc, nombre: document.getElementById('fz_nombre').value.trim(), regimen: document.getElementById('fz_regimen').value, cp: document.getElementById('fz_cp').value.replace(/\D/g, '').slice(0, 5) } });
+    closeModal(); toast('Datos fiscales guardados', 'ok'); render();
+  },
+  'conta-print': () => ctReporte(),
+  'conta-xls': () => ctExcel()
+});
+
 </script>
 </body>
 </html>
