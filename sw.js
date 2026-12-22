@@ -1,7 +1,7 @@
 /* Service worker OPCIONAL del Centro de Control CNC MX.
    Colócalo junto a index.html para que la app abra sin internet.
    Los datos nunca pasan por aquí: Google Drive y el inicio de sesión siempre van directo a la red. */
-const CACHE = 'ccmx-shell-v4';
+const CACHE = 'ccmx-shell-v5';
 const SHELL = ['./', './index.html', './simulador.html', './envios.html', './herramientas/tablas-charcuteria.html', './herramientas/cajas-mdf-laser.html', './herramientas/caja-vino.html', './herramientas/letreros-luminosos.html', './herramientas/vectorizador-cnc.html', './herramientas/muebles-parametricos.html', './herramientas/costillas-cnc.html',
   'https://cdn.tailwindcss.com',
   'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js'];
@@ -19,9 +19,13 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   if (/googleapis\.com|accounts\.google\.com|gstatic\.com/.test(url.hostname)) return; // siempre red
   // Página: red primero (para recibir actualizaciones), caché si no hay conexión
-  if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(CACHE).then(c => c.put('./index.html', cp)); return r; })
-      .catch(() => caches.match('./index.html')));
+  // Páginas (app y simuladores en iframe o pestaña): siempre red primero, sin caché del navegador,
+  // para que cada actualización publicada llegue también al celular. Sin conexión: la última copia.
+  const pagina = e.request.mode === 'navigate' || e.request.destination === 'iframe' || /\.html?$/.test(url.pathname) || url.pathname.endsWith('/');
+  if (pagina && url.origin === location.origin) {
+    const key = url.pathname.endsWith('/') ? './index.html' : '.' + url.pathname.slice(url.pathname.lastIndexOf('/'));
+    e.respondWith(fetch(e.request, { cache: 'no-store' }).then(r => { if (r.ok) { const cp = r.clone(); caches.open(CACHE).then(c => c.put(key, cp)); } return r; })
+      .catch(() => caches.match(key).then(h => h || caches.match('./index.html'))));
     return;
   }
   // Librerías: caché primero
