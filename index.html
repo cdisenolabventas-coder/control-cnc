@@ -95,6 +95,7 @@
   /* Acomodo automático: la información baja de renglón en vez de esconderse a lo ancho */
   .kan-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 235px), 1fr)); gap:12px; align-items:start; }
   .kan-col { min-width:0; }
+  .tut-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap:14px; align-items:stretch; }
   #main, #main .card, #main .grid > * { min-width:0; }
   #main { overflow-wrap:break-word; }
   #main img, #main video { max-width:100%; height:auto; }
@@ -132,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.10.5';
+const APP_VERSION = '1.11.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -142,7 +143,7 @@ const MULTIPART_LIMIT = 5 * 1024 * 1024;        // > 5 MB → subida reanudable
 const TOMBSTONE_TTL = 90 * 24 * 3600 * 1000;     // registros borrados se purgan a los 90 días
 const POLL_MS = 30000;                            // revisión de cambios remotos
 
-const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos','salidas','docsProy','cfdi'];
+const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos','salidas','docsProy','cfdi','tutoriales'];
 const PROCESOS = ['Router CNC','Láser CO₂','Carpintería','Impresión 3D','Herrería','Mixto'];
 const ETAPAS = ['Cotización','Aprobado','Diseño','Producción','Acabado','Listo para entregar','Entregado','Cancelado'];
 const ETAPAS_TALLER = ['Aprobado','Diseño','Producción','Acabado','Listo para entregar'];
@@ -692,6 +693,7 @@ const NAV = [
   { id:'citas', label:'Citas y reservas', icon:'calendar-clock', group:'Comercial' },
   { id:'legal', label:'Legal', icon:'scale', group:'Operación' },
   { id:'bitacora', label:'Bitácora por área', icon:'notebook-pen', group:'Operación' },
+  { id:'tutoriales', label:'Tutoriales', icon:'graduation-cap', group:'Sistema' },
   { id:'ajustes', label:'Drive, respaldo y ajustes', icon:'settings', group:'Sistema' }
 ];
 const MOBILE_NAV = ['resumen', 'proyectos', 'agenda', 'finanzas'];
@@ -5657,6 +5659,120 @@ Object.assign(H, { 'csf-copy': el => {
   const t = [`RFC: ${c.rfc || ''}`, `Nombre / razón social: ${c.razonSocial || c.empresa || c.nombre}`, `Régimen fiscal: ${c.regimenFiscal ? c.regimenFiscal + ' ' + (REGIMENES[c.regimenFiscal] || '') : ''}`, `C.P. fiscal: ${c.cpFiscal || ''}`, `Uso del CFDI: ${c.usoCFDI ? c.usoCFDI + ' ' + (USOS_CFDI[c.usoCFDI] || '') : ''}`, c.email ? `Correo: ${c.email}` : ''].filter(Boolean).join('\n');
   (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Datos copiados: pégalos en tu portal de facturación', 'ok'), () => prompt('Copia los datos:', t));
 } });
+
+
+/* =====================================================================
+   TUTORIALES (v1.11.0) · biblioteca de videos, manuales PDF y cursos
+   ===================================================================== */
+const TUT_CATS = ['Diseño', 'Producción', 'Carpintería', 'Láser CO₂', 'Router CNC', 'Impresión 3D', 'Acabados', 'Seguridad', 'IA', 'Software', 'Ventas y negocio', 'Otros'];
+const TUT_TIPOS = { Video: 'play-circle', PDF: 'file-text', Curso: 'graduation-cap', Página: 'globe' };
+const TUT_NIVELES = ['Básico', 'Intermedio', 'Avanzado'];
+const ytBuscar = q => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q);
+const TUT_SUGERIDOS = [
+  { titulo: 'Documentación oficial de LightBurn', categoria: 'Láser CO₂', tipo: 'Página', nivel: 'Básico', url: 'https://docs.lightburnsoftware.com/1.7/', descripcion: 'Guía oficial: instalación, configurar el láser, origen de trabajo, capas, imágenes y solución de problemas.' },
+  { titulo: 'Manual de LightBurn en PDF', categoria: 'Láser CO₂', tipo: 'PDF', nivel: 'Básico', url: 'https://docs.lightburnsoftware.com/LightBurnDocs.pdf', descripcion: 'La documentación completa de LightBurn en un solo PDF (inglés).' },
+  { titulo: 'Videos: alinear espejos y enfocar láser CO₂', categoria: 'Láser CO₂', tipo: 'Video', nivel: 'Intermedio', url: ytBuscar('alinear espejos laser co2 tutorial español'), descripcion: 'Búsqueda en YouTube en español. Guarda aquí los videos que te sirvan.' },
+  { titulo: 'Videos: prueba de potencia y velocidad para MDF y acrílico', categoria: 'Láser CO₂', tipo: 'Video', nivel: 'Básico', url: ytBuscar('lightburn prueba de material potencia velocidad mdf acrilico'), descripcion: 'Cómo hacer la tabla de pruebas para encontrar parámetros por material.' },
+  { titulo: 'Fusion: CAM en 90 minutos (métrico)', categoria: 'Router CNC', tipo: 'Curso', nivel: 'Básico', url: 'https://www.autodesk.com/learn/ondemand/course/learn-fusion-for-cam-in-90-minutes-metric', descripcion: 'Curso oficial de Autodesk: material, herramientas, desbaste, contornos con pestañas, simulación y postproceso.' },
+  { titulo: 'Fusion: CAM para corte láser', categoria: 'Láser CO₂', tipo: 'Curso', nivel: 'Intermedio', url: 'https://www.autodesk.com/learn/ondemand/course/cam-laser-cutting', descripcion: 'Curso oficial de Autodesk para preparar trayectorias de corte láser o waterjet.' },
+  { titulo: 'Centro de tutoriales de Autodesk Fusion', categoria: 'Diseño', tipo: 'Página', nivel: 'Básico', url: 'https://www.autodesk.com/solutions/design-manufacturing/fusion-tutorials', descripcion: 'Tutoriales oficiales de Fusion, desde el primer boceto hasta CAD y CAM avanzado.' },
+  { titulo: 'Vectric Aspire: videos de entrenamiento', categoria: 'Router CNC', tipo: 'Video', nivel: 'Básico', url: 'https://www.vectric.com/support/tutorials/aspire', descripcion: 'Videos oficiales de Vectric para Aspire (relieves 3D, V-carve, trayectorias).' },
+  { titulo: 'Vectric VCarve: videos de entrenamiento', categoria: 'Router CNC', tipo: 'Video', nivel: 'Básico', url: 'https://www.vectric.com/support/tutorials/vcarve-desktop', descripcion: 'Videos oficiales de Vectric para VCarve.' },
+  { titulo: 'Videos: avances, velocidades y fresas para router en madera', categoria: 'Router CNC', tipo: 'Video', nivel: 'Intermedio', url: ytBuscar('router cnc avance velocidad rpm fresas madera mdf explicación'), descripcion: 'Búsqueda en YouTube: carga de viruta, RPM y elección de fresa.' },
+  { titulo: 'Manuales de la Creality Ender-3 V3 KE', categoria: 'Impresión 3D', tipo: 'PDF', nivel: 'Básico', url: 'https://wiki.creality.com/en/ender-series/ender-3-v3-ke/user-manual-multiple-language-collection', descripcion: 'Manual de usuario oficial de la impresora del taller, en varios idiomas (incluye español).' },
+  { titulo: 'Prusa: manuales de impresión 3D', categoria: 'Impresión 3D', tipo: 'PDF', nivel: 'Básico', url: 'https://help.prusa3d.com/article/3d-printing-handbooks_125045', descripcion: 'Manuales de Prusa con fundamentos de impresión 3D aplicables a cualquier impresora FDM.' },
+  { titulo: 'Prusa: solución de problemas de calidad', categoria: 'Impresión 3D', tipo: 'Página', nivel: 'Intermedio', url: 'https://help.prusa3d.com/category/print-quality-troubleshooting_202', descripcion: 'Guía por síntoma: hilos, warping, capas separadas, sub-extrusión.' },
+  { titulo: 'Videos: ensambles de carpintería', categoria: 'Carpintería', tipo: 'Video', nivel: 'Básico', url: ytBuscar('tipos de ensambles carpintería caja espiga cola de milano tutorial'), descripcion: 'Búsqueda en YouTube: caja y espiga, cola de milano, galletas, dominós.' },
+  { titulo: 'Videos: acabado con aceite y cera en madera', categoria: 'Acabados', tipo: 'Video', nivel: 'Básico', url: ytBuscar('acabado madera aceite de linaza cera de abeja tablas cocina'), descripcion: 'Búsqueda en YouTube: acabados seguros para tablas y piezas de mesa.' },
+  { titulo: 'OSHA: seguridad en carpintería', categoria: 'Seguridad', tipo: 'Página', nivel: 'Básico', url: 'https://www.osha.gov/woodworking', descripcion: 'Riesgos de maquinaria, polvo de madera y ruido (inglés).' },
+  { titulo: 'Anthropic Academy: cursos de IA', categoria: 'IA', tipo: 'Curso', nivel: 'Básico', url: 'https://anthropic.com/learn', descripcion: 'Cursos gratuitos para usar Claude en el trabajo: Claude 101, fluidez en IA y más, con certificado.' },
+  { titulo: 'Cursos de Anthropic (Claude 101, Claude Code)', categoria: 'IA', tipo: 'Curso', nivel: 'Básico', url: 'https://anthropic.skilljar.com/', descripcion: 'Catálogo de cursos de Anthropic Academy.' },
+  { titulo: 'Videos: preparar archivos vectoriales para láser', categoria: 'Diseño', tipo: 'Video', nivel: 'Básico', url: ytBuscar('preparar archivo vectorial para corte laser illustrator inkscape'), descripcion: 'Búsqueda en YouTube: trazos, colores por capa, kerf y exportar DXF/SVG.' }
+];
+const ytId = u => { const m = String(u || '').match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/); return m ? m[1] : ''; };
+const TUT_FIELDS = [
+  { k:'titulo', label:'Título', req:true, full:true },
+  { k:'categoria', label:'Categoría', type:'select', options: TUT_CATS, def:'Diseño' },
+  { k:'tipo', label:'Tipo', type:'select', options: Object.keys(TUT_TIPOS), def:'Video' },
+  { k:'url', label:'Enlace (YouTube, PDF, curso o página)', full:true, ph:'https://…' },
+  { k:'nivel', label:'Nivel', type:'select', options: TUT_NIVELES, def:'Básico' },
+  { k:'duracion', label:'Duración', ph:'ej. 12 min, 1 h' },
+  { k:'descripcion', label:'¿De qué trata? / para qué sirve', type:'textarea', full:true, rows:3 }
+];
+function openTutForm(id) {
+  const t = id ? getRec('tutoriales', id) : null;
+  openForm({ title: t ? 'Editar tutorial' : 'Nuevo tutorial', fields: TUT_FIELDS, data: t || { categoria: ui.f.tutCat || 'Diseño', tipo: 'Video', nivel: 'Básico' },
+    extra: `<div class="mt-3 flex flex-wrap items-center gap-2"><label class="btn btn-sm cursor-pointer">${ic('upload')}Subir PDF a mi Drive<input type="file" accept="application/pdf,.pdf" class="hidden" data-tut-pdf="1"></label><span class="text-[12px] text-slate-500">${Sync.hasToken() ? 'Se guarda en tu Drive y el enlace se llena solo.' : 'Conecta Google Drive para subir manuales propios.'}</span></div>`,
+    onDelete: t ? () => { if (confirm(`¿Quitar "${t.titulo}" de tutoriales?`)) { removeRec('tutoriales', t.id); closeModal(); render(); } } : null,
+    onSave: v => {
+      if (v.url && !/^https?:\/\//i.test(v.url)) v.url = 'https://' + v.url;
+      if (!t && v.url && list('tutoriales').some(x => x.url === v.url)) { toast('Ese enlace ya está en tutoriales', 'error'); return; }
+      upsert('tutoriales', t ? { id: t.id, ...v } : { ...v, visto: false, fav: false });
+      closeModal(); toast('Tutorial guardado', 'ok'); render();
+    } });
+}
+function openTutVer(id) {
+  const t = getRec('tutoriales', id); if (!t) return;
+  const y = ytId(t.url);
+  if (!y) { window.open(t.url, '_blank', 'noopener'); return; }
+  openModal(`${modalHead(t.titulo, `${t.categoria}${t.duracion ? ' · ' + t.duracion : ''}`)}
+    <div class="modal-body space-y-3"><div style="position:relative;padding-top:56.25%;border-radius:12px;overflow:hidden;background:#000"><iframe src="https://www.youtube-nocookie.com/embed/${y}?rel=0" title="${esc(t.titulo)}" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+      ${t.descripcion ? `<p class="text-sm text-slate-600 whitespace-pre-line">${esc(t.descripcion)}</p>` : ''}</div>
+    <div class="modal-foot"><a class="btn" href="${esc(t.url)}" target="_blank" rel="noopener">${ic('external-link')}Abrir en YouTube</a><button class="btn btn-primary" data-act="tut-visto" data-id="${t.id}">${ic(t.visto ? 'rotate-ccw' : 'check')}${t.visto ? 'Marcar pendiente' : 'Marcar como visto'}</button></div>`, 'lg');
+}
+PAGES.tutoriales = () => {
+  const all = list('tutoriales'), cat = ui.f.tutCat || '', tipo = ui.f.tutTipo || '', solo = ui.f.tutVer || '';
+  const rows = all.filter(t => (!cat || t.categoria === cat) && (!tipo || t.tipo === tipo) && (solo !== 'pend' || !t.visto) && (solo !== 'fav' || t.fav)
+    && matchQ('tut', t.titulo, t.descripcion, t.categoria, t.tipo, t.url))
+    .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (a.visto ? 1 : 0) - (b.visto ? 1 : 0) || String(a.titulo).localeCompare(String(b.titulo)));
+  const cnt = c => all.filter(t => t.categoria === c).length, vis = c => all.filter(t => t.categoria === c && t.visto).length;
+  const faltan = TUT_SUGERIDOS.filter(s => !all.some(t => t.url === s.url)).length;
+  const head = `<div class="card flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0"><div class="font-bold">Tutoriales y manuales</div><div class="text-sm text-slate-500">Videos, manuales PDF y cursos para el equipo: ${all.length} guardados · ${all.filter(t => t.visto).length} vistos.</div></div>
+      <div class="flex flex-wrap gap-2 justify-end">${faltan ? `<button class="btn" data-act="tut-sugeridos">${ic('sparkles')}Agregar biblioteca sugerida (${faltan})</button>` : ''}<button class="btn btn-primary" data-act="tut-new">${ic('plus')}Agregar tutorial</button></div></div>
+    <div class="flex flex-wrap gap-2">${['', ...TUT_CATS].filter(c => !c || cnt(c) || c === cat).map(c => `<button class="btn btn-sm ${cat === c ? 'btn-primary' : ''}" data-act="tut-cat" data-v="${esc(c)}">${c ? esc(c) + ` <span class="opacity-60">${vis(c)}/${cnt(c)}</span>` : 'Todas'}</button>`).join('')}</div>
+    <div class="flex flex-wrap gap-2 items-center">${searchBox('tut', 'Buscar tema, software, máquina…')}
+      <select data-f="tutTipo" class="inp !w-auto"><option value="">Todos los tipos</option>${Object.keys(TUT_TIPOS).map(k => `<option ${tipo === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
+      <select data-f="tutVer" class="inp !w-auto"><option value="">Todos</option><option value="pend" ${solo === 'pend' ? 'selected' : ''}>Pendientes de ver</option><option value="fav" ${solo === 'fav' ? 'selected' : ''}>Favoritos</option></select></div>`;
+  if (!all.length) return `<div class="space-y-4">${head}<div class="card">${emptyState('Aún no hay tutoriales. Carga la biblioteca sugerida (manuales oficiales de LightBurn, Fusion, Vectric, tu Ender-3 V3 KE, cursos de IA y búsquedas de video en español) o agrega tus propios videos y PDFs.', `<button class="btn btn-primary" data-act="tut-sugeridos">${ic('sparkles')}Cargar biblioteca sugerida</button>`)}</div></div>`;
+  return `<div class="space-y-4">${head}
+    ${rows.length ? `<div class="tut-grid">${rows.map(t => { const y = ytId(t.url);
+      return `<div class="card !p-0 overflow-hidden flex flex-col ${t.visto ? 'opacity-70' : ''}">
+        ${y ? `<button class="block w-full" data-act="tut-ver" data-id="${t.id}" style="aspect-ratio:16/9;background:#0f172a url('https://i.ytimg.com/vi/${y}/mqdefault.jpg') center/cover"></button>` : ''}
+        <div class="p-4 flex flex-col gap-2 flex-1">
+          <div class="flex items-start gap-2"><span class="text-orange-500 mt-0.5">${ic(TUT_TIPOS[t.tipo] || 'globe')}</span><div class="font-semibold leading-snug flex-1">${esc(t.titulo)}</div><button class="btn btn-ghost btn-sm !px-2" data-act="tut-fav" data-id="${t.id}" aria-label="Favorito" title="Favorito"><span style="color:${t.fav ? '#f07a1e' : '#94a3b8'}">${t.fav ? '★' : '☆'}</span></button></div>
+          <div class="flex flex-wrap gap-1">${badge(t.categoria || 'Otros', '#1b3a63')}${badge(t.tipo || '', '#475569')}${t.nivel ? badge(t.nivel, '#64748b') : ''}${t.duracion ? badge(t.duracion, '#64748b') : ''}${t.visto ? badge('Visto', '#15803d') : ''}</div>
+          ${t.descripcion ? `<p class="text-[13px] text-slate-600 line-clamp-3">${esc(t.descripcion)}</p>` : ''}
+          <div class="mt-auto pt-2 flex flex-wrap justify-end gap-2">
+            <button class="btn btn-sm btn-ghost" data-act="tut-edit" data-id="${t.id}" aria-label="Editar">${ic('pencil')}</button>
+            <button class="btn btn-sm" data-act="tut-visto" data-id="${t.id}">${ic(t.visto ? 'rotate-ccw' : 'check')}${t.visto ? 'Pendiente' : 'Visto'}</button>
+            ${t.url ? (y ? `<button class="btn btn-sm btn-primary" data-act="tut-ver" data-id="${t.id}">${ic('play')}Ver</button>` : `<a class="btn btn-sm btn-primary" href="${esc(t.url)}" target="_blank" rel="noopener">${ic('external-link')}Abrir</a>`) : ''}
+          </div></div></div>`; }).join('')}</div>` : `<div class="card">${emptyState('No hay tutoriales con esos filtros.')}</div>`}
+    <p class="text-[12px] text-slate-500">Los tutoriales se sincronizan con tu Drive, así que el equipo ve la misma biblioteca en la computadora, la tableta y el celular.</p></div>`;
+};
+document.addEventListener('change', async e => {
+  const t = e.target; if (!t || !t.dataset || !t.dataset.tutPdf || !t.files || !t.files[0]) return;
+  const f = t.files[0]; t.value = '';
+  if (!Sync.hasToken()) { toast('Conecta Google Drive en Ajustes para subir PDFs', 'error'); return; }
+  try {
+    toast('Subiendo PDF…', 'info', 2000);
+    const meta = await Sync.uploadFile(f, { prefix: 'TUTORIAL', description: 'Manual para la sección de Tutoriales del Centro de Control' });
+    const form = $('#modalForm'); if (!form) return;
+    const set = (k, v) => { const el = form.elements[k]; if (el && v) el.value = v; };
+    set('url', meta.webViewLink || (meta.id ? `https://drive.google.com/file/d/${meta.id}/view` : '')); set('tipo', 'PDF');
+    if (form.elements.titulo && !form.elements.titulo.value.trim()) form.elements.titulo.value = f.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
+    toast('PDF subido. Revisa los datos y guarda.', 'ok');
+  } catch (err) { toast('No se pudo subir: ' + err.message, 'error', 6000); }
+});
+Object.assign(H, {
+  'tut-new': () => openTutForm(),
+  'tut-edit': el => openTutForm(el.dataset.id),
+  'tut-ver': el => openTutVer(el.dataset.id),
+  'tut-cat': el => { ui.f.tutCat = el.dataset.v; saveUI(); render(); },
+  'tut-visto': el => { const t = getRec('tutoriales', el.dataset.id); if (!t) return; upsert('tutoriales', { id: t.id, visto: !t.visto }); if (document.querySelector('.modal-body iframe')) closeModal(); render(); },
+  'tut-fav': el => { const t = getRec('tutoriales', el.dataset.id); if (!t) return; upsert('tutoriales', { id: t.id, fav: !t.fav }); render(); },
+  'tut-sugeridos': () => { const all = list('tutoriales'); let n = 0; TUT_SUGERIDOS.forEach(s => { if (!all.some(t => t.url === s.url)) { upsert('tutoriales', { ...s, visto: false, fav: false, sugerido: true }, { silent: true }); n++; } }); commit(); toast(`${n} tutoriales agregados`, 'ok'); render(); }
+});
 
 </script>
 </body>
