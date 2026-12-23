@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.10.2';
+const APP_VERSION = '1.10.3';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -1016,7 +1016,7 @@ PAGES.clientes = () => {
   const counts = CRM_ETAPAS.map(e => [e, list('clientes').filter(c => c.etapa === e).length]);
   return `<div class="space-y-4">
     <div class="scroll-x"><div class="flex gap-2 min-w-max">${counts.map(([e, n]) => `<button data-act="crm-filter" data-v="${e}" class="rounded-xl border px-3 py-2 text-left ${ui.f.crm === e ? 'border-brand-500 bg-brand-50' : 'border-slate-200 bg-white'}"><div class="text-[11px] font-semibold" style="color:${estadoColor(e)}">${e}</div><div class="text-lg font-extrabold">${n}</div></button>`).join('')}</div></div>
-    <div class="flex flex-wrap gap-2 items-center">${searchBox('clientes', 'Buscar nombre, empresa, teléfono…')}${ui.f.crm ? `<button class="btn" data-act="crm-filter" data-v="">${ic('x')}Quitar filtro</button>` : ''}<button class="btn btn-primary" data-act="new-cliente">${ic('user-plus')}Nuevo cliente</button></div>
+    <div class="flex flex-wrap gap-2 items-center">${searchBox('clientes', 'Buscar nombre, empresa, teléfono…')}${ui.f.crm ? `<button class="btn" data-act="crm-filter" data-v="">${ic('x')}Quitar filtro</button>` : ''}<button class="btn btn-primary" data-act="new-cliente">${ic('user-plus')}Nuevo cliente</button>${csfBtn('cliente', 'Desde constancia fiscal')}</div>
     <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">${cs.length ? cs.map(c => {
       const ps = list('proyectos').filter(p => p.clienteId === c.id);
       const fact = ps.filter(p => p.etapa !== 'Cancelado' && p.etapa !== 'Cotización').reduce((s, p) => s + num(p.importe), 0);
@@ -1026,7 +1026,7 @@ PAGES.clientes = () => {
           ${c.telefono ? `<a class="btn btn-sm" href="https://wa.me/${waNumber(c.telefono)}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a><a class="btn btn-sm" href="tel:${esc(c.telefono)}">${ic('phone')}</a>` : ''}
           ${c.email ? `<a class="btn btn-sm" href="mailto:${esc(c.email)}">${ic('mail')}</a>` : ''}
           <button class="btn btn-sm ml-auto" data-act="open-cliente" data-id="${c.id}">${ic('eye')}Ver</button></div></div>`;
-    }).join('') : `<div class="card sm:col-span-2 xl:col-span-3">${emptyState('Sin clientes.', `<button class="btn btn-primary btn-sm" data-act="new-cliente">${ic('user-plus')}Nuevo cliente</button>`)}</div>`}</div>
+    }).join('') : `<div class="card sm:col-span-2 xl:col-span-3">${emptyState('Sin clientes.', `<button class="btn btn-primary btn-sm" data-act="new-cliente">${ic('user-plus')}Nuevo cliente</button>${csfBtn('cliente', 'Desde constancia fiscal')}`)}</div>`}</div>
   </div>`;
 };
 
@@ -1200,7 +1200,7 @@ function fieldHTML(f, v) {
   const req = f.req ? 'required' : '';
   let ctrl = '';
   switch (f.type) {
-    case 'select': ctrl = `<select id="${id}" name="${f.k}" class="inp" ${req}>${f.blank ? `<option value="">${esc(f.blank)}</option>` : ''}${optionsHTML(f.options, v ?? f.def)}</select>`; break;
+    case 'select': ctrl = `<select id="${id}" name="${f.k}" class="inp" ${req}>${f.blank ? `<option value="">${esc(f.blank)}</option>` : ''}${optionsHTML(typeof f.options === 'function' ? f.options() : f.options, v ?? f.def)}</select>`; break;
     case 'textarea': ctrl = `<textarea id="${id}" name="${f.k}" class="inp" rows="${f.rows || 3}" placeholder="${esc(f.ph || '')}">${esc(v ?? '')}</textarea>`; break;
     case 'checkbox': ctrl = `<label class="flex items-center gap-2 min-h-[44px]"><input type="checkbox" id="${id}" name="${f.k}" class="w-5 h-5 accent-orange-500" ${(v ?? f.def) ? 'checked' : ''}><span class="text-sm">${esc(f.text || '')}</span></label>`; break;
     case 'client': {
@@ -1516,6 +1516,11 @@ const CLI_FIELDS = [
   { k:'nombre', label:'Nombre / contacto', req:true }, { k:'empresa', label:'Empresa' },
   { k:'telefono', label:'Teléfono / WhatsApp', type:'tel', ph:'33 1234 5678' }, { k:'email', label:'Correo', type:'email' },
   { k:'rfc', label:'RFC' }, { k:'ciudad', label:'Ciudad', def:'' },
+  { k:'razonSocial', label:'Razón social (como en la constancia)', full:true },
+  { k:'regimenFiscal', label:'Régimen fiscal', type:'select', blank:'—', options: () => Object.entries(REGIMENES).map(([v, l]) => ({ v, l: v + ' · ' + l })) },
+  { k:'cpFiscal', label:'C.P. fiscal', ph:'5 dígitos' },
+  { k:'usoCFDI', label:'Uso del CFDI', type:'select', blank:'—', options: () => Object.entries(USOS_CFDI).map(([v, l]) => ({ v, l: v + ' · ' + l })) },
+  { k:'domicilioFiscal', label:'Domicilio fiscal', full:true },
   { k:'etapa', label:'Etapa CRM', type:'select', options:CRM_ETAPAS, def:'Prospecto' },
   { k:'origen', label:'Origen', datalist:['Instagram', 'Facebook', 'WhatsApp', 'Recomendación', 'Sitio web', 'Google', 'Expo', 'Cliente recurrente'] },
   { k:'proximoContacto', label:'Próximo seguimiento', type:'date' },
@@ -1523,7 +1528,7 @@ const CLI_FIELDS = [
 ];
 function openClienteForm(id) {
   const c = id ? getRec('clientes', id) : null;
-  openForm({ title: c ? 'Editar cliente' : 'Nuevo cliente', fields: CLI_FIELDS, data: c || { etapa:'Prospecto' },
+  openForm({ title: c ? 'Editar cliente' : 'Nuevo cliente', fields: CLI_FIELDS, data: c || { etapa:'Prospecto' }, extra: `<div class="mt-3 flex flex-wrap items-center gap-2">${csfBtn('form', 'Llenar con constancia fiscal (PDF)')}<span class="text-[12px] text-slate-500">Lee el PDF del SAT y llena RFC, razón social, régimen, C.P. y domicilio.</span></div>`,
     onDelete: c ? () => { if (confirm(`¿Eliminar a ${c.nombre}? Sus proyectos se conservan.`)) { removeRec('clientes', c.id); closeModal(); } } : null,
     onSave: v => {
       const nid = upsert('clientes', c ? { id:c.id, ...v } : v);
@@ -1539,9 +1544,9 @@ function openClienteView(id) {
   openModal(`${modalHead(c.nombre, [c.empresa, c.ciudad].filter(Boolean).join(' · '))}
     <div class="modal-body space-y-4">
       <div class="flex flex-wrap gap-2">${badge(c.etapa || 'Prospecto', estadoColor(c.etapa || 'Prospecto'))}${c.origen ? badge(c.origen, '#475569') : ''}</div>
-      <div class="grid sm:grid-cols-2 gap-x-6 text-sm">${[['Teléfono', c.telefono], ['Correo', c.email], ['RFC', c.rfc], ['Próximo seguimiento', c.proximoContacto ? fmtDate(c.proximoContacto) : '']].filter(r => r[1]).map(([l, v]) => `<div class="flex justify-between py-1.5 border-b border-slate-100"><span class="text-slate-500">${l}</span><span class="font-medium">${esc(v)}</span></div>`).join('')}</div>
+      <div class="grid sm:grid-cols-2 gap-x-6 text-sm">${[['Teléfono', c.telefono], ['Correo', c.email], ['RFC', c.rfc], ['Razón social', c.razonSocial], ['Régimen fiscal', c.regimenFiscal ? c.regimenFiscal + ' · ' + (REGIMENES[c.regimenFiscal] || '') : ''], ['C.P. fiscal', c.cpFiscal], ['Uso del CFDI', c.usoCFDI ? c.usoCFDI + ' · ' + (USOS_CFDI[c.usoCFDI] || '') : ''], ['Domicilio fiscal', c.domicilioFiscal], ['Constancia', c.csfFecha ? 'emitida ' + fmtDate(c.csfFecha) : ''], ['Próximo seguimiento', c.proximoContacto ? fmtDate(c.proximoContacto) : '']].filter(r => r[1]).map(([l, v]) => `<div class="flex justify-between py-1.5 border-b border-slate-100"><span class="text-slate-500">${l}</span><span class="font-medium">${esc(v)}</span></div>`).join('')}</div>
       ${c.notas ? `<div class="rounded-xl bg-slate-50 p-3 text-sm whitespace-pre-line">${esc(c.notas)}</div>` : ''}
-      <div class="flex flex-wrap gap-2"><button class="btn btn-sm" data-act="edit-cliente" data-id="${c.id}">${ic('pencil')}Editar</button><button class="btn btn-sm" data-act="new-proyecto" data-cid="${c.id}">${ic('plus')}Proyecto</button><button class="btn btn-sm" data-act="new-cotizacion" data-cid="${c.id}">${ic('file-plus')}Cotización</button>${c.telefono ? `<a class="btn btn-sm" href="https://wa.me/${waNumber(c.telefono)}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a>` : ''}</div>
+      <div class="flex flex-wrap gap-2"><button class="btn btn-sm" data-act="edit-cliente" data-id="${c.id}">${ic('pencil')}Editar</button>${c.rfc ? `<button class="btn btn-sm" data-act="csf-copy" data-id="${c.id}">${ic('copy')}Copiar datos para factura</button>` : ''}${csfBtn('cliente', 'Constancia fiscal', 'btn-sm')}<button class="btn btn-sm" data-act="new-proyecto" data-cid="${c.id}">${ic('plus')}Proyecto</button><button class="btn btn-sm" data-act="new-cotizacion" data-cid="${c.id}">${ic('file-plus')}Cotización</button>${c.telefono ? `<a class="btn btn-sm" href="https://wa.me/${waNumber(c.telefono)}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a>` : ''}</div>
       <div><div class="font-bold mb-2">Proyectos (${ps.length})</div>${ps.length ? `<div class="space-y-2">${ps.map(p => `<button class="w-full text-left flex justify-between items-center gap-2 rounded-xl border border-slate-200 px-3 py-2" data-act="open-proyecto" data-id="${p.id}"><div class="min-w-0"><div class="text-sm font-semibold truncate">${esc(p.nombre)}</div><div class="text-[11px] text-slate-500">${esc(p.folio)}</div></div><div class="text-right">${badgeEtapa(p.etapa)}<div class="text-sm font-bold">${money(p.importe)}</div></div></button>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin proyectos.</div>'}</div>
       <div><div class="font-bold mb-2">Cotizaciones (${cs.length})</div>${cs.length ? `<div class="space-y-2">${cs.map(q => `<button class="w-full text-left flex justify-between items-center rounded-xl border border-slate-200 px-3 py-2" data-act="edit-cotizacion" data-id="${q.id}"><span class="text-sm">${esc(q.folio)} · ${esc(q.concepto)}</span><span>${badge(q.estado, estadoColor(q.estado))}</span></button>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin cotizaciones.</div>'}</div>
     </div><div class="modal-foot"><button class="btn" data-act="modal-close">Cerrar</button></div>`, 'lg');
@@ -5118,7 +5123,7 @@ function cotMonedaWire() {
    ===================================================================== */
 const RESICO_TABLA = [[25000, 1], [50000, 1.1], [83333.33, 1.5], [208333.33, 2], [3500000, 2.5]];
 const RESICO_LIMITE = 3500000;
-const REGIMENES = { '626':'Régimen Simplificado de Confianza (RESICO)', '612':'Actividades empresariales y profesionales', '601':'General de ley personas morales', '605':'Sueldos y salarios', '621':'Incorporación fiscal' };
+const REGIMENES = { '601':'General de ley personas morales', '603':'Personas morales con fines no lucrativos', '605':'Sueldos y salarios', '606':'Arrendamiento', '607':'Enajenación o adquisición de bienes', '608':'Demás ingresos', '610':'Residentes en el extranjero', '611':'Dividendos', '612':'Actividades empresariales y profesionales', '614':'Intereses', '615':'Premios', '616':'Sin obligaciones fiscales', '620':'Sociedades cooperativas de producción', '621':'Incorporación fiscal', '622':'Actividades agrícolas, ganaderas, silvícolas y pesqueras', '623':'Opcional para grupos de sociedades', '624':'Coordinados', '625':'Plataformas tecnológicas', '626':'Régimen Simplificado de Confianza (RESICO)' };
 const CFDI_TIPOS = { I:'Ingreso', E:'Nota de crédito', P:'Pago', N:'Nómina', T:'Traslado' };
 const CT_MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const resicoTasa = base => { for (const [h, t] of RESICO_TABLA) if (base <= h) return t; return 2.5; };
@@ -5212,7 +5217,7 @@ function openFiscalConfig() {
       <label class="block"><span class="lbl">Nombre o razón social (como en tu constancia)</span><input class="inp" id="fz_nombre" value="${esc(f.nombre || '')}"></label>
       <label class="block"><span class="lbl">Régimen fiscal</span><select class="inp" id="fz_regimen">${Object.entries(REGIMENES).map(([k, v]) => `<option value="${k}" ${(f.regimen || '626') === k ? 'selected' : ''}>${k} · ${esc(v)}</option>`).join('')}</select></label>
       <label class="block"><span class="lbl">Código postal fiscal</span><input class="inp" id="fz_cp" value="${esc(f.cp || '')}" maxlength="5" inputmode="numeric"></label>
-      <p class="text-[12px] text-slate-500">Si dejas el RFC vacío, se detecta solo al subir tus primeros XML.</p>
+      <div class="flex flex-wrap items-center gap-2">${csfBtn('propia', 'Leer mi constancia (PDF)', 'btn-sm')}<span class="text-[12px] text-slate-500">o captura a mano. Si dejas el RFC vacío, se detecta al subir tus XML.</span></div>
     </div>
     <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="fiscal-save">${ic('save')}Guardar</button></div>`, 'md');
 }
@@ -5271,7 +5276,7 @@ PAGES.contabilidad = () => {
   const head = `<div class="card flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0"><div class="font-bold">Contabilidad y facturas</div>
         <div class="text-sm text-slate-500">${f.rfc ? `<span class="font-mono">${esc(f.rfc)}</span> · ${esc(REGIMENES[f.regimen || '626'] || f.regimen)}` : 'Sube tus XML (emitidos y recibidos) y el sistema detecta tu RFC.'} · ${cf.length} CFDI guardados</div></div>
-      <div class="flex flex-wrap gap-2">${up}<button class="btn" data-act="fiscal-config">${ic('id-card')}Datos fiscales</button><button class="btn" data-act="conta-print">${ic('printer')}Reporte para el contador</button><button class="btn" data-act="conta-xls" title="Archivo para Excel; si Excel avisa del formato, elige abrirlo de todas formas">${ic('file-spreadsheet')}Excel</button></div></div>
+      <div class="flex flex-wrap gap-2">${up}<button class="btn" data-act="fiscal-config">${ic('id-card')}Datos fiscales</button>${csfBtn('cliente', 'Constancia de cliente')}<button class="btn" data-act="conta-print">${ic('printer')}Reporte para el contador</button><button class="btn" data-act="conta-xls" title="Archivo para Excel; si Excel avisa del formato, elige abrirlo de todas formas">${ic('file-spreadsheet')}Excel</button></div></div>
     <div class="flex flex-wrap items-center gap-2">
       ${[['resumen', 'Resumen del mes', 'calculator'], ['emitidas', 'Emitidas', 'arrow-up-right'], ['recibidas', 'Recibidas (gastos)', 'arrow-down-left'], ['anual', `Año ${anio}`, 'calendar-range']].map(([k, l, i]) => `<button class="btn btn-sm ${tab === k ? 'btn-primary' : ''}" data-act="ct-tab" data-v="${k}">${ic(i)}${l}</button>`).join('')}
       <span class="flex-1"></span><label class="flex items-center gap-2 text-sm text-slate-500">Mes <input type="month" class="inp !w-auto" data-f="ctMes" value="${ym}"></label></div>`;
@@ -5454,6 +5459,196 @@ Object.assign(H, {
   'conta-print': () => ctReporte(),
   'conta-xls': () => ctExcel()
 });
+
+
+/* =====================================================================
+   CONSTANCIA DE SITUACIÓN FISCAL (v1.10.3)
+   Lee el PDF del SAT en el navegador (pdf.js) y llena los datos fiscales
+   del cliente: RFC, razón social, régimen, CP, domicilio y correo.
+   ===================================================================== */
+const USOS_CFDI = { G03:'Gastos en general', G01:'Adquisición de mercancías', I02:'Mobiliario y equipo de oficina por inversiones', I08:'Otra maquinaria y equipo', S01:'Sin efectos fiscales', CP01:'Pagos' };
+const PDFJS_BASES = ['https://cdn.jsdelivr.net/npm/pdfjs-dist@6.2.108/build/', 'https://unpkg.com/pdfjs-dist@6.2.108/build/'];
+let _pdfjs = null;
+async function cargarPdfjs() {
+  if (_pdfjs) return _pdfjs;
+  for (const base of PDFJS_BASES) {
+    try { const m = await import(base + 'pdf.min.mjs'); m.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs'; return (_pdfjs = m); } catch (e) { console.warn('pdf.js', base, e); }
+  }
+  throw new Error('No se pudo cargar el lector de PDF. Revisa tu conexión a internet.');
+}
+async function pdfLines(file) {
+  const lib = await cargarPdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const lines = [];
+  for (let p = 1; p <= Math.min(doc.numPages, 5); p++) {
+    const tc = await (await doc.getPage(p)).getTextContent(), rows = [];
+    tc.items.forEach(it => {
+      if (!it.str || !it.str.trim()) return;
+      const y = it.transform[5]; let r = rows.find(r => Math.abs(r.y - y) <= 2.5);
+      if (!r) rows.push(r = { y, its: [] });
+      r.its.push({ x: it.transform[4], s: it.str });
+    });
+    rows.sort((a, b) => b.y - a.y).forEach(r => lines.push(r.its.sort((a, b) => a.x - b.x).map(i => i.s).join(' ').replace(/\s+/g, ' ').trim()));
+  }
+  return lines;
+}
+const sinAcentos = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const CSF_LABELS = ['RFC', 'CURP', 'Nombre (s)', 'Nombre(s)', 'Primer Apellido', 'Segundo Apellido', 'Fecha inicio de operaciones', 'Estatus en el padrón', 'Fecha de último cambio de estado',
+  'Nombre Comercial', 'Denominación/Razón Social', 'Denominación / Razón Social', 'Razón Social', 'Régimen Capital', 'Código Postal', 'Tipo de Vialidad', 'Nombre de Vialidad', 'Número Exterior', 'Número Interior',
+  'Nombre de la Colonia', 'Nombre de la Localidad', 'Nombre del Municipio o Demarcación Territorial', 'Nombre de la Entidad Federativa', 'Entre Calle', 'Y Calle', 'Correo Electrónico',
+  'Tel. Fijo Lada', 'Tel. Móvil Lada', 'Número', 'Estado de la Asociación en la Entidad', 'idCIF'];
+const csfLabelRx = l => l.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&').replace(/\s+/g, '\\s*').replace(/[aá]/gi, '[aá]').replace(/[eé]/gi, '[eé]').replace(/[ií]/gi, '[ií]').replace(/[oó]/gi, '[oó]').replace(/[uú]/gi, '[uú]');
+const CSF_RX = new RegExp('(?:^|[\\s\\n])(' + [...CSF_LABELS].sort((a, b) => b.length - a.length).map(csfLabelRx).join('|') + ')\\s*:', 'gi');
+const CSF_REG = [['simplificado de confianza', '626'], ['plataformas tecnologicas', '625'], ['general de ley', '601'], ['fines no lucrativos', '603'], ['sueldos y salarios', '605'], ['arrendamiento', '606'],
+  ['enajenacion o adquisicion', '607'], ['demas ingresos', '608'], ['residentes en el extranjero', '610'], ['dividendos', '611'], ['actividades empresariales y profesionales', '612'], ['intereses', '614'],
+  ['premios', '615'], ['sin obligaciones', '616'], ['cooperativas', '620'], ['incorporacion fiscal', '621'], ['agricolas', '622'], ['grupos de sociedades', '623'], ['coordinados', '624']];
+const csfRegCode = name => { const n = sinAcentos(name); const h = CSF_REG.find(([k]) => n.includes(k)); return h ? h[1] : ''; };
+const CT_MES_N = { enero:1, febrero:2, marzo:3, abril:4, mayo:5, junio:6, julio:7, agosto:8, septiembre:9, setiembre:9, octubre:10, noviembre:11, diciembre:12 };
+
+function csfParse(lines) {
+  const text = '\n' + lines.join('\n') + '\n';
+  if (!/situaci[oó]n\s*fiscal|identificaci[oó]n\s*fiscal/i.test(text)) throw new Error('El PDF no parece una Constancia de Situación Fiscal del SAT');
+  const V = {}, hits = [];
+  let m; CSF_RX.lastIndex = 0;
+  while ((m = CSF_RX.exec(text))) hits.push({ key: sinAcentos(m[1]).replace(/\s+/g, ' ').replace(/\s*\/\s*/g, '/'), start: m.index, end: m.index + m[0].length });
+  hits.forEach((h, i) => {
+    const stop = i + 1 < hits.length ? hits[i + 1].start : text.length;
+    let v = text.slice(h.end, stop); v = v.split('\n')[0].trim();
+    if (!(h.key in V) || (!V[h.key] && v)) V[h.key] = v;
+  });
+  const g = (...ks) => { for (const k of ks) { const v = V[sinAcentos(k).replace(/\s*\/\s*/g, '/')]; if (v) return v; } return ''; };
+  const rfc = rfcN(g('RFC')).replace(/[^A-ZÑ&0-9]/g, '');
+  if (!/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(rfc)) {
+    if (lines.join('').trim().length < 40) throw new Error('El PDF no tiene texto (parece escaneado o foto). Descarga la constancia original del portal del SAT.');
+    throw new Error('No encontré un RFC válido en la constancia');
+  }
+  const pm = rfc.length === 12;
+  const nombrePF = [g('Nombre (s)', 'Nombre(s)'), g('Primer Apellido'), g('Segundo Apellido')].filter(Boolean).join(' ');
+  const razon = pm ? g('Denominación/Razón Social', 'Razón Social') : nombrePF;
+  // Regímenes: renglones entre "Regímenes:" y "Obligaciones:"
+  const regimenes = []; let enReg = false, buf = '';
+  lines.forEach(l => {
+    const n = sinAcentos(l);
+    if (/^regimenes\s*:?/.test(n)) { enReg = true; return; }
+    if (!enReg) return;
+    if (/^obligaciones/.test(n) || /^actividades economicas/.test(n)) { enReg = false; return; }
+    if (/^regimen\s+fecha inicio/.test(n)) return;
+    const r = l.match(/^(.*?)\s*(\d{2}\/\d{2}\/\d{4})(?:\s+(\d{2}\/\d{2}\/\d{4}))?\s*$/);
+    if (r) { const nombre = (buf + ' ' + r[1]).replace(/\s+/g, ' ').trim(); buf = ''; regimenes.push({ nombre, code: csfRegCode(nombre), ini: r[2], fin: r[3] || '' }); }
+    else buf += ' ' + l;
+  });
+  const activos = regimenes.filter(r => !r.fin && r.code);
+  const pref = ['601', '626', '612', '603', '625', '606', '621', '605'];
+  const regimen = (activos.slice().sort((a, b) => (pref.indexOf(a.code) + 99) % 99 - (pref.indexOf(b.code) + 99) % 99)[0] || {}).code || (pm ? '601' : '');
+  // Fecha de emisión: "... A 10 DE DICIEMBRE DE 2026"
+  let fecha = '';
+  const fm = sinAcentos(text).match(/\ba\s+(\d{1,2})\s+de\s+([a-z]+)\s+de\s+(\d{4})/);
+  if (fm && CT_MES_N[fm[2]]) fecha = `${fm[3]}-${pad(CT_MES_N[fm[2]])}-${pad(+fm[1])}`;
+  const vial = [g('Tipo de Vialidad').replace(/\s*\(.*?\)\s*/g, ' ').trim(), g('Nombre de Vialidad')].filter(Boolean).join(' ');
+  const numDom = [g('Número Exterior') && '#' + g('Número Exterior'), g('Número Interior') && 'int. ' + g('Número Interior')].filter(Boolean).join(' ');
+  const muni = g('Nombre del Municipio o Demarcación Territorial'), edo = g('Nombre de la Entidad Federativa'), cp = (g('Código Postal').match(/\d{5}/) || [''])[0];
+  const domicilio = [[vial, numDom].filter(Boolean).join(' '), g('Nombre de la Colonia') && 'Col. ' + g('Nombre de la Colonia'), [muni, edo].filter(Boolean).join(', '), cp && 'C.P. ' + cp].filter(Boolean).join(', ');
+  const email = (g('Correo Electrónico').match(/[^\s@]+@[^\s@]+\.[^\s@]+/) || [''])[0].toLowerCase();
+  return { rfc, pm, razonSocial: razon.toUpperCase(), nombreComercial: g('Nombre Comercial'), regimenCapital: pm ? g('Régimen Capital') : '', cp, domicilio, municipio: muni, estado: edo,
+    email, regimenes, regimen, fechaEmision: fecha, estatus: g('Estatus en el padrón'), idCIF: g('idCIF').replace(/\D/g, '') };
+}
+async function csfLeer(file) {
+  if (!file) throw new Error('Elige el PDF de la constancia');
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('La constancia debe ser un PDF');
+  toast('Leyendo constancia…', 'info', 1800);
+  return csfParse(await pdfLines(file));
+}
+const csfFechaAviso = d => { if (!isYMD(d)) return ''; const dias = Math.round((Date.parse(today()) - Date.parse(d)) / 864e5); return dias > 90 ? `Emitida hace ${dias} días: pide una más reciente si el cliente cambió de domicilio o régimen.` : ''; };
+const csfRegOpts = (sel, regs) => { const act = (regs || []).filter(r => !r.fin && r.code).map(r => r.code); const codes = [...new Set([...act, ...Object.keys(REGIMENES)])];
+  return codes.map(k => `<option value="${k}" ${k === sel ? 'selected' : ''}>${k} · ${esc(REGIMENES[k] || '')}${act.includes(k) ? ' ✓ en constancia' : ''}</option>`).join(''); };
+
+/* Flujo 1: desde Clientes o Contabilidad → revisar y guardar en un cliente */
+let csfPend = null;
+async function csfImportCliente(file) {
+  let D; try { D = await csfLeer(file); } catch (e) { toast(e.message, 'error', 6000); return; }
+  csfPend = { D, file };
+  const match = list('clientes').find(c => rfcN(c.rfc) === D.rfc);
+  const cls = list('clientes').slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+  const aviso = csfFechaAviso(D.fechaEmision);
+  openModal(`${modalHead('Datos de la constancia fiscal', `${D.pm ? 'Persona moral' : 'Persona física'}${D.fechaEmision ? ' · emitida el ' + fmtDate(D.fechaEmision) : ''}`)}
+    <div class="modal-body space-y-3">
+      ${D.estatus && !/activo/i.test(D.estatus) ? `<div class="rounded-xl bg-red-50 text-red-800 text-sm p-3">${ic('alert-triangle')} Estatus en el padrón: <b>${esc(D.estatus)}</b>. No se le puede facturar normalmente.</div>` : ''}
+      ${aviso ? `<div class="rounded-xl bg-amber-50 text-amber-800 text-sm p-3">${ic('alert-triangle')} ${esc(aviso)}</div>` : ''}
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block"><span class="lbl">RFC</span><input class="inp font-mono" id="cs_rfc" value="${esc(D.rfc)}"></label>
+        <label class="block"><span class="lbl">Código postal fiscal</span><input class="inp" id="cs_cp" value="${esc(D.cp)}" maxlength="5"></label>
+        <label class="block sm:col-span-2"><span class="lbl">Nombre o razón social (tal cual va en la factura)</span><input class="inp" id="cs_razon" value="${esc(D.razonSocial)}"></label>
+        <label class="block sm:col-span-2"><span class="lbl">Régimen fiscal</span><select class="inp" id="cs_reg">${csfRegOpts(D.regimen, D.regimenes)}</select></label>
+        <label class="block"><span class="lbl">Uso del CFDI</span><select class="inp" id="cs_uso">${Object.entries(USOS_CFDI).map(([k, v]) => `<option value="${k}">${k} · ${esc(v)}</option>`).join('')}</select></label>
+        <label class="block"><span class="lbl">Correo</span><input class="inp" id="cs_email" value="${esc(D.email)}"></label>
+        <label class="block sm:col-span-2"><span class="lbl">Domicilio fiscal</span><input class="inp" id="cs_dom" value="${esc(D.domicilio)}"></label>
+      </div>
+      ${D.regimenCapital ? `<p class="text-[12px] text-slate-500">Régimen de capital: ${esc(D.regimenCapital)} (en CFDI 4.0 no se agrega al nombre).</p>` : ''}
+      <label class="block"><span class="lbl">Guardar en</span><select class="inp" id="cs_cli"><option value="__new">➕ Cliente nuevo${D.nombreComercial ? ': ' + esc(D.nombreComercial) : ''}</option>${cls.map(c => `<option value="${c.id}" ${match && match.id === c.id ? 'selected' : ''}>${esc(c.nombre)}${c.empresa ? ' · ' + esc(c.empresa) : ''}${match && match.id === c.id ? ' (mismo RFC)' : ''}</option>`).join('')}</select></label>
+      <p class="text-[12px] text-slate-500">${Sync.hasToken() ? 'El PDF se guardará en el expediente del cliente en tu Drive.' : 'Conecta Google Drive si quieres guardar también el PDF en el expediente del cliente.'}</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="csf-save">${ic('save')}Guardar datos fiscales</button></div>`, 'lg');
+}
+function csfValores() {
+  const v = id => (document.getElementById(id) || {}).value || '';
+  return { rfc: rfcN(v('cs_rfc')).replace(/\s/g, ''), razonSocial: v('cs_razon').trim(), regimenFiscal: v('cs_reg'), cpFiscal: v('cs_cp').replace(/\D/g, '').slice(0, 5), usoCFDI: v('cs_uso') || 'G03', domicilioFiscal: v('cs_dom').trim(), email: v('cs_email').trim() };
+}
+async function csfGuardar() {
+  if (!csfPend) return;
+  const { D, file } = csfPend, F = csfValores(), dest = (document.getElementById('cs_cli') || {}).value;
+  if (!/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(F.rfc)) { toast('Revisa el RFC', 'error'); return; }
+  const cur = dest && dest !== '__new' ? getRec('clientes', dest) : null;
+  const rec = { ...(cur ? { id: cur.id } : { nombre: D.nombreComercial || F.razonSocial, etapa: 'Cliente', origen: 'Constancia fiscal' }),
+    rfc: F.rfc, razonSocial: F.razonSocial, regimenFiscal: F.regimenFiscal, cpFiscal: F.cpFiscal, usoCFDI: F.usoCFDI, domicilioFiscal: F.domicilioFiscal, csfFecha: D.fechaEmision || today() };
+  if (!cur || !cur.empresa) rec.empresa = F.razonSocial;
+  if (F.email && (!cur || !cur.email)) rec.email = F.email;
+  if (D.municipio && (!cur || !cur.ciudad)) rec.ciudad = D.municipio.charAt(0) + D.municipio.slice(1).toLowerCase();
+  const id = upsert('clientes', rec);
+  // Vincula los CFDI ya cargados con este RFC
+  list('cfdi').filter(r => !r.clienteId && [r.receptorRfc, r.emisorRfc].includes(F.rfc)).forEach(r => upsert('cfdi', { id: r.id, clienteId: id }, { silent: true }));
+  closeModal(); csfPend = null;
+  toast(cur ? 'Datos fiscales actualizados' : 'Cliente creado con sus datos fiscales', 'ok');
+  render();
+  if (Sync.hasToken()) {
+    try { const meta = await Sync.uploadFile(file, { prefix: 'CSF-' + F.rfc, description: `Constancia de situación fiscal de ${F.razonSocial}` }); const c = getRec('clientes', id); upsert('clientes', { id, adjuntos: [...((c && c.adjuntos) || []), meta] }, { silent: true }); commit(); toast('Constancia guardada en Drive', 'ok'); }
+    catch (e) { toast('Los datos quedaron guardados, pero el PDF no se subió a Drive: ' + e.message, 'error', 6000); }
+  }
+}
+
+/* Flujo 2: dentro del formulario de cliente → llena los campos */
+async function csfLlenarForm(file) {
+  let D; try { D = await csfLeer(file); } catch (e) { toast(e.message, 'error', 6000); return; }
+  const form = $('#modalForm'); if (!form) return;
+  const set = (k, v, soloVacio) => { const el = form.elements[k]; if (el && v && (!soloVacio || !String(el.value).trim())) el.value = v; };
+  set('rfc', D.rfc); set('razonSocial', D.razonSocial); set('regimenFiscal', D.regimen); set('cpFiscal', D.cp); set('domicilioFiscal', D.domicilio); set('csfFecha', D.fechaEmision);
+  set('empresa', D.razonSocial, true); set('nombre', D.nombreComercial || D.razonSocial, true); set('email', D.email, true);
+  if (D.municipio) set('ciudad', D.municipio.charAt(0) + D.municipio.slice(1).toLowerCase(), true);
+  const n = (D.regimenes || []).filter(r => !r.fin && r.code).length;
+  toast(`Datos fiscales cargados${n > 1 ? ' · revisa el régimen: tiene ' + n + ' activos' : ''}. Revisa y guarda.`, 'ok', 5000);
+  const aviso = csfFechaAviso(D.fechaEmision); if (aviso) setTimeout(() => toast(aviso, 'info', 6000), 600);
+}
+
+/* Flujo 3: Datos fiscales propios (Contabilidad) */
+async function csfPropia(file) {
+  let D; try { D = await csfLeer(file); } catch (e) { toast(e.message, 'error', 6000); return; }
+  const s = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v; };
+  s('fz_rfc', D.rfc); s('fz_nombre', D.razonSocial); s('fz_regimen', D.regimen); s('fz_cp', D.cp);
+  toast('Tus datos se llenaron con la constancia. Revisa y guarda.', 'ok', 4500);
+}
+
+const csfBtn = (modo, label, cls = '') => `<label class="btn ${cls} cursor-pointer">${ic('file-badge')}${label}<input type="file" accept="application/pdf,.pdf" class="hidden" data-csf-up="${modo}"></label>`;
+document.addEventListener('change', e => {
+  const t = e.target; if (!t || !t.dataset || !t.dataset.csfUp || !t.files || !t.files[0]) return;
+  const f = t.files[0], modo = t.dataset.csfUp; t.value = '';
+  if (modo === 'form') csfLlenarForm(f); else if (modo === 'propia') csfPropia(f); else csfImportCliente(f);
+});
+Object.assign(H, { 'csf-save': () => csfGuardar() });
+
+Object.assign(H, { 'csf-copy': el => {
+  const c = getRec('clientes', el.dataset.id); if (!c) return;
+  const t = [`RFC: ${c.rfc || ''}`, `Nombre / razón social: ${c.razonSocial || c.empresa || c.nombre}`, `Régimen fiscal: ${c.regimenFiscal ? c.regimenFiscal + ' ' + (REGIMENES[c.regimenFiscal] || '') : ''}`, `C.P. fiscal: ${c.cpFiscal || ''}`, `Uso del CFDI: ${c.usoCFDI ? c.usoCFDI + ' ' + (USOS_CFDI[c.usoCFDI] || '') : ''}`, c.email ? `Correo: ${c.email}` : ''].filter(Boolean).join('\n');
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Datos copiados: pégalos en tu portal de facturación', 'ok'), () => prompt('Copia los datos:', t));
+} });
 
 </script>
 </body>
