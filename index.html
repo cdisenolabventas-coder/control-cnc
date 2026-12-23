@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -1460,6 +1460,7 @@ function openExpediente(id) {
     ${p.notas ? `<div class="rounded-xl bg-amber-50 border border-amber-100 p-3 text-sm whitespace-pre-line">${esc(p.notas)}</div>` : ''}
     <div class="flex flex-wrap justify-end gap-2">
       <button class="btn btn-sm" data-act="edit-proyecto" data-id="${p.id}">${ic('pencil')}Editar</button>
+      <button class="btn btn-sm" data-act="fx-new" data-pid="${p.id}">${ic('stamp')}Facturar</button>
       <button class="btn btn-sm" data-act="new-mov" data-tipo="ingreso" data-pid="${p.id}">${ic('banknote')}Registrar pago</button>${bancoListo(bkKind(p.conIVA)) ? `<button class="btn btn-sm" data-act="ficha-proy" data-id="${p.id}" title="Ficha de pago · ${BK[bkKind(p.conIVA)].titulo}">${ic('landmark')}Ficha de pago</button>` : ''}
       <button class="btn btn-sm" data-act="new-compra" data-pid="${p.id}">${ic('shopping-cart')}Compra</button>
       <button class="btn btn-sm" data-act="new-aviso" data-pid="${p.id}" data-d="${isYMD(p.fechaEntrega) ? p.fechaEntrega : today()}">${ic('bell-plus')}Aviso</button>
@@ -1556,7 +1557,7 @@ function openClienteView(id) {
       <div class="flex flex-wrap gap-2">${badge(c.etapa || 'Prospecto', estadoColor(c.etapa || 'Prospecto'))}${c.origen ? badge(c.origen, '#475569') : ''}</div>
       <div class="grid sm:grid-cols-2 gap-x-6 text-sm">${[['Teléfono', c.telefono], ['Correo', c.email], ['RFC', c.rfc], ['Razón social', c.razonSocial], ['Régimen fiscal', c.regimenFiscal ? c.regimenFiscal + ' · ' + (REGIMENES[c.regimenFiscal] || '') : ''], ['C.P. fiscal', c.cpFiscal], ['Uso del CFDI', c.usoCFDI ? c.usoCFDI + ' · ' + (USOS_CFDI[c.usoCFDI] || '') : ''], ['Domicilio fiscal', c.domicilioFiscal], ['Constancia', c.csfFecha ? 'emitida ' + fmtDate(c.csfFecha) : ''], ['Próximo seguimiento', c.proximoContacto ? fmtDate(c.proximoContacto) : '']].filter(r => r[1]).map(([l, v]) => `<div class="flex justify-between py-1.5 border-b border-slate-100"><span class="text-slate-500">${l}</span><span class="font-medium">${esc(v)}</span></div>`).join('')}</div>
       ${c.notas ? `<div class="rounded-xl bg-slate-50 p-3 text-sm whitespace-pre-line">${esc(c.notas)}</div>` : ''}
-      <div class="flex flex-wrap gap-2"><button class="btn btn-sm" data-act="edit-cliente" data-id="${c.id}">${ic('pencil')}Editar</button>${c.rfc ? `<button class="btn btn-sm" data-act="csf-copy" data-id="${c.id}">${ic('copy')}Copiar datos para factura</button>` : ''}${csfBtn('cliente', 'Constancia fiscal', 'btn-sm')}<button class="btn btn-sm" data-act="new-proyecto" data-cid="${c.id}">${ic('plus')}Proyecto</button><button class="btn btn-sm" data-act="new-cotizacion" data-cid="${c.id}">${ic('file-plus')}Cotización</button>${c.telefono ? `<a class="btn btn-sm" href="https://wa.me/${waNumber(c.telefono)}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a>` : ''}</div>
+      <div class="flex flex-wrap gap-2"><button class="btn btn-sm" data-act="edit-cliente" data-id="${c.id}">${ic('pencil')}Editar</button>${c.rfc ? `<button class="btn btn-sm" data-act="fx-new" data-cid="${c.id}">${ic('stamp')}Facturar</button>` : ''}${c.rfc ? `<button class="btn btn-sm" data-act="csf-copy" data-id="${c.id}">${ic('copy')}Copiar datos para factura</button>` : ''}${csfBtn('cliente', 'Constancia fiscal', 'btn-sm')}<button class="btn btn-sm" data-act="new-proyecto" data-cid="${c.id}">${ic('plus')}Proyecto</button><button class="btn btn-sm" data-act="new-cotizacion" data-cid="${c.id}">${ic('file-plus')}Cotización</button>${c.telefono ? `<a class="btn btn-sm" href="https://wa.me/${waNumber(c.telefono)}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a>` : ''}</div>
       <div><div class="font-bold mb-2">Proyectos (${ps.length})</div>${ps.length ? `<div class="space-y-2">${ps.map(p => `<button class="w-full text-left flex justify-between items-center gap-2 rounded-xl border border-slate-200 px-3 py-2" data-act="open-proyecto" data-id="${p.id}"><div class="min-w-0"><div class="text-sm font-semibold truncate">${esc(p.nombre)}</div><div class="text-[11px] text-slate-500">${esc(p.folio)}</div></div><div class="text-right">${badgeEtapa(p.etapa)}<div class="text-sm font-bold">${money(p.importe)}</div></div></button>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin proyectos.</div>'}</div>
       <div><div class="font-bold mb-2">Cotizaciones (${cs.length})</div>${cs.length ? `<div class="space-y-2">${cs.map(q => `<button class="w-full text-left flex justify-between items-center rounded-xl border border-slate-200 px-3 py-2" data-act="edit-cotizacion" data-id="${q.id}"><span class="text-sm">${esc(q.folio)} · ${esc(q.concepto)}</span><span>${badge(q.estado, estadoColor(q.estado))}</span></button>`).join('')}</div>` : '<div class="text-sm text-slate-400">Sin cotizaciones.</div>'}</div>
     </div><div class="modal-foot"><button class="btn" data-act="modal-close">Cerrar</button></div>`, 'lg');
@@ -5142,7 +5143,7 @@ const fiscal = () => db.settings.fiscal || {};
 const rfcN = s => String(s || '').trim().toUpperCase();
 const RFC_GENERICOS = ['XAXX010101000', 'XEXX010101000'];
 const cfdiDir = r => { const me = rfcN(fiscal().rfc); if (!me) return 'sin-rfc'; if (rfcN(r.emisorRfc) === me) return 'emitida'; if (rfcN(r.receptorRfc) === me) return 'recibida'; return 'ajena'; };
-const cfdiVig = r => r.estado !== 'Cancelada';
+const cfdiVig = r => r.estado !== 'Cancelada' && !r.prueba;
 const cfdiTc = r => (r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX') ? (num(r.tc) || 1) : 1;
 const cfdiYM = s => String(s || '').slice(0, 7);
 const ctMesLabel = ym => { const [y, m] = String(ym).split('-'); return `${CT_MESES[(parseInt(m, 10) || 1) - 1]} ${y}`; };
@@ -5286,7 +5287,7 @@ PAGES.contabilidad = () => {
   const head = `<div class="card flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0"><div class="font-bold">Contabilidad y facturas</div>
         <div class="text-sm text-slate-500">${f.rfc ? `<span class="font-mono">${esc(f.rfc)}</span> · ${esc(REGIMENES[f.regimen || '626'] || f.regimen)}` : 'Sube tus XML (emitidos y recibidos) y el sistema detecta tu RFC.'} · ${cf.length} CFDI guardados</div></div>
-      <div class="flex flex-wrap gap-2">${up}<button class="btn" data-act="fiscal-config">${ic('id-card')}Datos fiscales</button>${csfBtn('cliente', 'Constancia de cliente')}<button class="btn" data-act="conta-print">${ic('printer')}Reporte para el contador</button><button class="btn" data-act="conta-xls" title="Archivo para Excel; si Excel avisa del formato, elige abrirlo de todas formas">${ic('file-spreadsheet')}Excel</button></div></div>
+      <div class="flex flex-wrap gap-2 justify-end"><button class="btn btn-primary" data-act="fx-new">${ic('stamp')}Nueva factura</button>${up.replace('btn btn-primary', 'btn')}<button class="btn" data-act="fp-config">${ic('key-round')}Facturapi${fapiListo() ? (fapiModo() === 'live' ? ' · producción' : ' · pruebas') : ''}</button><button class="btn" data-act="fiscal-config">${ic('id-card')}Datos fiscales</button>${csfBtn('cliente', 'Constancia de cliente')}<button class="btn" data-act="conta-print">${ic('printer')}Reporte para el contador</button><button class="btn" data-act="conta-xls" title="Archivo para Excel; si Excel avisa del formato, elige abrirlo de todas formas">${ic('file-spreadsheet')}Excel</button></div></div>
     <div class="flex flex-wrap items-center gap-2">
       ${[['resumen', 'Resumen del mes', 'calculator'], ['emitidas', 'Emitidas', 'arrow-up-right'], ['recibidas', 'Recibidas (gastos)', 'arrow-down-left'], ['anual', `Año ${anio}`, 'calendar-range']].map(([k, l, i]) => `<button class="btn btn-sm ${tab === k ? 'btn-primary' : ''}" data-act="ct-tab" data-v="${k}">${ic(i)}${l}</button>`).join('')}
       <span class="flex-1"></span><label class="flex items-center gap-2 text-sm text-slate-500">Mes <input type="month" class="inp !w-auto" data-f="ctMes" value="${ym}"></label></div>`;
@@ -5351,7 +5352,7 @@ function ctLista(dir, ym) {
     <div class="grid grid-cols-3 gap-3">${kpiCard(dir === 'emitida' ? 'Facturado (sin IVA)' : 'Gastos (sin IVA)', money(sum('subtotal') - sum('descuento')), `${vig.length} factura(s) de ingreso vigentes`, dir === 'emitida' ? 'arrow-up-right' : 'arrow-down-left', dir === 'emitida' ? '#15803d' : '#64748b')}${kpiCard('IVA', money(sum('ivaTras')), dir === 'emitida' ? 'Trasladado' : 'Pagado a proveedores', 'percent', '#ea580c')}${kpiCard('Total', money(sum('total')), rows.filter(r => !cfdiVig(r)).length + ' cancelada(s) fuera del total', 'sigma', '#1d4ed8')}</div>
     <div class="card !p-0 overflow-hidden">${rows.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Fecha</th><th>Folio</th><th>${dir === 'emitida' ? 'Cliente' : 'Proveedor'}</th><th class="hidden md:table-cell">${dir === 'emitida' ? 'Proyecto' : 'Categoría'}</th><th class="hidden sm:table-cell">Tipo</th><th class="text-right">Total</th></tr></thead><tbody>
       ${rows.map(r => { const pj = getRec('proyectos', r.proyectoId); const cxl = !cfdiVig(r);
-        return `<tr class="row-link ${cxl ? 'opacity-50' : ''}" data-act="cfdi-open" data-id="${r.id}"><td class="whitespace-nowrap">${fmtDateShort(r.fecha)}</td><td class="whitespace-nowrap">${esc(cfdiFolio(r))}${cxl ? ' <span class="text-red-600 text-[11px] font-semibold">CANCELADA</span>' : ''}</td><td><div class="truncate max-w-[240px]">${esc(cfdiContra(r))}</div><div class="text-[11px] text-slate-400 truncate max-w-[240px]">${esc((r.conceptos || [])[0] ? r.conceptos[0].d : '')}</div></td>
+        return `<tr class="row-link ${cxl ? 'opacity-50' : ''}" data-act="cfdi-open" data-id="${r.id}"><td class="whitespace-nowrap">${fmtDateShort(r.fecha)}</td><td class="whitespace-nowrap">${esc(cfdiFolio(r))}${r.prueba ? ' <span class="text-sky-700 text-[11px] font-semibold">PRUEBA</span>' : cxl ? ' <span class="text-red-600 text-[11px] font-semibold">CANCELADA</span>' : ''}</td><td><div class="truncate max-w-[240px]">${esc(cfdiContra(r))}</div><div class="text-[11px] text-slate-400 truncate max-w-[240px]">${esc((r.conceptos || [])[0] ? r.conceptos[0].d : '')}</div></td>
           <td class="hidden md:table-cell text-sm">${dir === 'emitida' ? (pj ? esc(pj.folio || pj.nombre || '') : '<span class="text-slate-400">—</span>') : esc(r.categoria || '—')}</td>
           <td class="hidden sm:table-cell text-[12px]">${esc(CFDI_TIPOS[r.tipo] || r.tipo)}${r.tipo === 'I' ? ' · ' + esc(r.metodoPago || 'PUE') : ''}</td><td class="text-right tabular-nums whitespace-nowrap">${r.tipo === 'P' ? money2((r.pagos || []).reduce((s, p) => s + p.impPagado, 0)) : money2(r.total)}${r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX' ? ' ' + esc(r.moneda) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : emptyState('No hay facturas en este periodo.')}</div>`;
 }
@@ -5388,7 +5389,7 @@ function openCfdi(id) {
   const projs = list('proyectos').filter(p => !p.archivadoAnio || p.id === r.proyectoId).sort((a, b) => String(b.createdAt || 0).localeCompare(String(a.createdAt || 0)));
   const byU = Object.fromEntries(list('cfdi').map(x => [x.uuid, x]));
   openModal(`${modalHead(`${CFDI_TIPOS[r.tipo] || r.tipo} ${cfdiFolio(r)}`, `${d === 'emitida' ? 'Emitida a' : d === 'recibida' ? 'Recibida de' : 'Entre'} ${cfdiContra(r)} · ${fmtDate(r.fecha)}`)}
-    <div class="modal-body space-y-4">
+    <div class="modal-body space-y-4">${fapiBloqueCfdi(r)}
       <div class="grid sm:grid-cols-2 gap-x-6 text-sm">
         ${ctFila('Emisor', `${esc(r.emisorNombre)} <span class="font-mono text-[11px]">${esc(r.emisorRfc)}</span>`)}${ctFila('Receptor', `${esc(r.receptorNombre)} <span class="font-mono text-[11px]">${esc(r.receptorRfc)}</span>`)}
         ${ctFila('Folio fiscal', `<span class="font-mono text-[11px]">${esc(r.uuid)}</span>`)}${ctFila('Método / forma de pago', esc([r.metodoPago, r.formaPago].filter(Boolean).join(' · ') || '—'))}
@@ -5772,6 +5773,220 @@ Object.assign(H, {
   'tut-visto': el => { const t = getRec('tutoriales', el.dataset.id); if (!t) return; upsert('tutoriales', { id: t.id, visto: !t.visto }); if (document.querySelector('.modal-body iframe')) closeModal(); render(); },
   'tut-fav': el => { const t = getRec('tutoriales', el.dataset.id); if (!t) return; upsert('tutoriales', { id: t.id, fav: !t.fav }); render(); },
   'tut-sugeridos': () => { const all = list('tutoriales'); let n = 0; TUT_SUGERIDOS.forEach(s => { if (!all.some(t => t.url === s.url)) { upsert('tutoriales', { ...s, visto: false, fav: false, sugerido: true }, { silent: true }); n++; } }); commit(); toast(`${n} tutoriales agregados`, 'ok'); render(); }
+});
+
+
+/* =====================================================================
+   FACTURACIÓN CON FACTURAPI (v1.12.0) · timbrar desde el Centro de Control
+   La llave la captura el usuario en Ajustes de facturación; vive solo en
+   sus equipos y en su Drive (nunca en el código publicado).
+   ===================================================================== */
+const FAPI_BASE = 'https://www.facturapi.io/v2';
+const FORMAS_PAGO = { '03':'Transferencia electrónica', '01':'Efectivo', '02':'Cheque nominativo', '04':'Tarjeta de crédito', '28':'Tarjeta de débito', '99':'Por definir' };
+const UNIDADES_SAT = { H87:'Pieza', E48:'Unidad de servicio', ACT:'Actividad', KGM:'Kilogramo', MTR:'Metro', MTK:'Metro cuadrado', XBX:'Caja', SET:'Juego' };
+const MOTIVOS_CANC = { '02':'Comprobante emitido con errores sin relación', '03':'No se llevó a cabo la operación', '04':'Operación nominativa relacionada en una factura global' };
+const fapiCfg = () => db.settings.facturapi || {};
+const fapiModo = () => fapiCfg().modo === 'live' ? 'live' : 'test';
+const fapiKey = () => fapiModo() === 'live' ? (fapiCfg().keyLive || '') : (fapiCfg().keyTest || '');
+const fapiListo = () => !!fapiKey();
+const maskKey = k => k ? k.slice(0, 8) + '…' + k.slice(-4) : '— sin capturar —';
+async function fapi(path, { method = 'GET', body, as = 'json' } = {}) {
+  const key = fapiKey();
+  if (!key) throw new Error('Captura tu llave de Facturapi en Ajustes de facturación');
+  let r;
+  try { r = await fetch(FAPI_BASE + path, { method, headers: { Authorization: 'Bearer ' + key, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { throw new Error('No hay conexión con Facturapi. Revisa tu internet.'); }
+  if (!r.ok) { let m = `Facturapi respondió ${r.status}`; try { const j = await r.json(); m = j.message || m; } catch (e) {} if (r.status === 401) m = 'La llave de Facturapi no es válida o no corresponde al modo elegido.'; throw new Error(m); }
+  return as === 'blob' ? r.blob() : as === 'text' ? r.text() : r.json();
+}
+
+/* ---------- Ajustes ---------- */
+function openFapiConfig() {
+  const c = fapiCfg();
+  openModal(`${modalHead('Ajustes de facturación', 'Conexión con Facturapi para timbrar desde aquí')}
+    <div class="modal-body space-y-3">
+      <div class="rounded-xl bg-amber-50 text-amber-900 text-sm p-3">${ic('shield-alert')} Pega tus llaves tú mismo y no las compartas por chat ni correo. Quedan guardadas solo en tus equipos y en tu Drive; nunca se publican en GitHub. Si alguna vez crees que alguien la vio, genera una nueva en el panel de Facturapi.</div>
+      <label class="block"><span class="lbl">Modo</span><select class="inp" id="fp_modo"><option value="test" ${fapiModo() === 'test' ? 'selected' : ''}>Pruebas: facturas sin validez fiscal</option><option value="live" ${fapiModo() === 'live' ? 'selected' : ''}>Producción: facturas reales ante el SAT</option></select></label>
+      <label class="block"><span class="lbl">Llave de pruebas (empieza con sk_test_) · actual: <span class="font-mono">${esc(maskKey(c.keyTest))}</span></span><input class="inp font-mono" id="fp_test" type="password" autocomplete="off" placeholder="Pega aquí para cambiarla; vacío = no cambiar"></label>
+      <label class="block"><span class="lbl">Llave de producción (empieza con sk_live_) · actual: <span class="font-mono">${esc(maskKey(c.keyLive))}</span></span><input class="inp font-mono" id="fp_live" type="password" autocomplete="off" placeholder="Pega aquí para cambiarla; vacío = no cambiar"></label>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block"><span class="lbl">Serie de tus facturas (opcional)</span><input class="inp" id="fp_serie" value="${esc(c.serie || '')}" maxlength="10" placeholder="ej. A"></label>
+        <label class="block"><span class="lbl">Clave SAT por defecto</span><input class="inp font-mono" id="fp_clave" value="${esc(c.claveDef || '')}" placeholder="8 dígitos, ej. 01010101"></label>
+      </div>
+      <p class="text-[12px] text-slate-500">Los sellos digitales (CSD) y el logo se cargan en el panel de Facturapi, no aquí.</p>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost text-red-600 mr-auto" data-act="fp-borrar">${ic('trash-2')}Borrar llaves</button><button class="btn" data-act="fp-probar">${ic('plug')}Probar conexión</button><button class="btn btn-primary" data-act="fp-save">${ic('save')}Guardar</button></div>`, 'md');
+}
+function fapiGuardarCfg() {
+  const v = id => (document.getElementById(id) || {}).value || '';
+  const c = { ...fapiCfg() }, t = v('fp_test').trim(), l = v('fp_live').trim();
+  if (t) { if (!/^sk_test_/.test(t)) { toast('La llave de pruebas debe empezar con sk_test_', 'error'); return false; } c.keyTest = t; }
+  if (l) { if (!/^sk_live_/.test(l)) { toast('La llave de producción debe empezar con sk_live_', 'error'); return false; } c.keyLive = l; }
+  const clave = v('fp_clave').replace(/\D/g, '');
+  if (clave && clave.length !== 8) { toast('La clave SAT lleva 8 dígitos', 'error'); return false; }
+  Object.assign(c, { modo: v('fp_modo') === 'live' ? 'live' : 'test', serie: v('fp_serie').trim().toUpperCase(), claveDef: clave });
+  if (c.modo === 'live' && !c.keyLive) { toast('Para producción captura primero la llave sk_live_', 'error'); return false; }
+  updateSettings({ facturapi: c }); return true;
+}
+
+/* ---------- Nueva factura ---------- */
+let fxCtx = null;
+function fxRowsHTML() {
+  const claves = [...new Set([fapiCfg().claveDef, ...(fapiCfg().clavesUsadas || []), '01010101'].filter(Boolean))];
+  return fxCtx.rows.map((r, i) => `<div class="fx-row grid gap-2 items-end rounded-xl border border-slate-200 p-2" data-i="${i}" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">
+      <label class="block" style="grid-column:1/-1"><span class="lbl">Descripción</span><input class="inp" data-fx="desc" value="${esc(r.desc)}"></label>
+      <label class="block"><span class="lbl">Cantidad</span><input class="inp" data-fx="cant" type="number" step="any" min="0" value="${esc(r.cant)}"></label>
+      <label class="block"><span class="lbl">Precio unit. sin IVA</span><input class="inp" data-fx="pu" type="number" step="0.01" min="0" value="${esc(r.pu)}"></label>
+      <label class="block"><span class="lbl">Clave SAT</span><input class="inp font-mono" data-fx="clave" list="fx_claves" value="${esc(r.clave)}" maxlength="8"></label>
+      <label class="block"><span class="lbl">Unidad</span><select class="inp" data-fx="unidad">${Object.entries(UNIDADES_SAT).map(([k, l]) => `<option value="${k}" ${r.unidad === k ? 'selected' : ''}>${k} · ${l}</option>`).join('')}</select></label>
+      <div class="flex justify-end"><button class="btn btn-ghost btn-sm text-red-600" data-act="fx-del" data-i="${i}" aria-label="Quitar partida">${ic('trash-2')}</button></div>
+    </div>`).join('') + `<datalist id="fx_claves">${claves.map(k => `<option value="${k}">`).join('')}</datalist>`;
+}
+function fxLeer() {
+  document.querySelectorAll('.fx-row').forEach(el => { const r = fxCtx.rows[+el.dataset.i]; if (!r) return; el.querySelectorAll('[data-fx]').forEach(inp => { r[inp.dataset.fx] = inp.value; }); });
+  const v = id => (document.getElementById(id) || {}).value;
+  ['fx_cli', 'fx_uso', 'fx_forma', 'fx_metodo'].forEach(id => { if (v(id) !== undefined) fxCtx[id] = v(id); });
+  fxCtx.iva = !!(document.getElementById('fx_iva') || {}).checked; fxCtx.retIsr = !!(document.getElementById('fx_risr') || {}).checked; fxCtx.retIva = !!(document.getElementById('fx_riva') || {}).checked;
+}
+function fxTotales() {
+  const sub = fxCtx.rows.reduce((s, r) => s + num(r.cant) * num(r.pu), 0);
+  const iva = fxCtx.iva ? sub * 0.16 : 0, risr = fxCtx.retIsr ? sub * 0.0125 : 0, riva = fxCtx.retIva ? sub * 0.106667 : 0;
+  return { sub, iva, risr, riva, total: sub + iva - risr - riva };
+}
+function openFactura(opts = {}) {
+  if (!fapiListo()) { toast('Primero captura tu llave de Facturapi', 'info'); openFapiConfig(); return; }
+  const p = opts.proyectoId ? getRec('proyectos', opts.proyectoId) : null;
+  const cot = p && p.cotizacionId ? getRec('cotizaciones', p.cotizacionId) : null;
+  const clienteId = opts.clienteId || (p && p.clienteId) || (cot && cot.clienteId) || '';
+  const cl = getRec('clientes', clienteId);
+  const rows = cot && (cot.partidas || []).length ? cot.partidas.map(it => ({ desc: it.desc || '', cant: num(it.cant) || 1, pu: r2(it.pu), clave: fapiCfg().claveDef || '', unidad: 'H87' }))
+    : [{ desc: p ? p.nombre || '' : '', cant: p ? num(p.cantidad) || 1 : 1, pu: p ? r2(num(p.importe) / (num(p.cantidad) || 1)) : '', clave: fapiCfg().claveDef || '', unidad: 'H87' }];
+  const resico = (fiscal().regimen || '626') === '626', pm = cl && rfcN(cl.rfc).length === 12;
+  fxCtx = { proyectoId: p ? p.id : '', rows, fx_cli: clienteId, fx_uso: (cl && cl.usoCFDI) || 'G03', fx_forma: '03', fx_metodo: 'PUE', iva: !(p && p.conIVA === false), retIsr: resico && pm, retIva: false };
+  fxRender();
+}
+function fxRender() {
+  const c = fxCtx, cl = getRec('clientes', c.fx_cli), t = fxTotales();
+  const falta = cl ? [!rfcN(cl.rfc) && 'RFC', !(cl.razonSocial || cl.empresa) && 'razón social', !cl.regimenFiscal && 'régimen fiscal', !cl.cpFiscal && 'C.P. fiscal'].filter(Boolean) : ['cliente'];
+  const cls = list('clientes').slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+  const p = getRec('proyectos', c.proyectoId);
+  openModal(`${modalHead('Nueva factura', `${fapiModo() === 'live' ? 'PRODUCCIÓN · factura real ante el SAT' : 'MODO PRUEBAS · sin validez fiscal'}${p ? ' · ' + (p.folio || '') + ' ' + (p.nombre || '') : ''}`)}
+    <div class="modal-body space-y-3">
+      ${fapiModo() === 'test' ? `<div class="rounded-xl bg-sky-50 text-sky-900 text-sm p-3">${ic('flask-conical')} Estás en modo de pruebas: la factura no tiene validez y no cuenta en tus impuestos. Cambia a producción en Ajustes de facturación cuando todo esté bien.</div>` : ''}
+      <label class="block"><span class="lbl">Cliente</span><select class="inp" id="fx_cli" data-act-change="fx-cli"><option value="">— Elige cliente —</option>${cls.map(x => `<option value="${x.id}" ${x.id === c.fx_cli ? 'selected' : ''}>${esc(x.nombre)}${x.rfc ? ' · ' + esc(x.rfc) : ''}</option>`).join('')}</select></label>
+      ${cl && !falta.length ? `<div class="rounded-xl bg-slate-50 text-sm p-3"><b>${esc(cl.razonSocial || cl.empresa)}</b> · <span class="font-mono">${esc(rfcN(cl.rfc))}</span> · régimen ${esc(cl.regimenFiscal)} · C.P. ${esc(cl.cpFiscal)}</div>`
+        : `<div class="rounded-xl bg-red-50 text-red-800 text-sm p-3">${ic('alert-triangle')} Falta: ${falta.join(', ')}. ${cl ? `Complétalo con su constancia fiscal: <button class="btn btn-sm" data-act="fx-edit-cli" data-id="${cl.id}">Editar cliente</button>` : ''}</div>`}
+      <div class="grid sm:grid-cols-3 gap-3">
+        <label class="block"><span class="lbl">Uso del CFDI</span><select class="inp" id="fx_uso">${Object.entries(USOS_CFDI).filter(([k]) => k !== 'CP01').map(([k, l]) => `<option value="${k}" ${c.fx_uso === k ? 'selected' : ''}>${k} · ${esc(l)}</option>`).join('')}</select></label>
+        <label class="block"><span class="lbl">Método de pago</span><select class="inp" id="fx_metodo"><option value="PUE" ${c.fx_metodo === 'PUE' ? 'selected' : ''}>PUE · ya está pagada</option><option value="PPD" ${c.fx_metodo === 'PPD' ? 'selected' : ''}>PPD · se pagará después o en partes</option></select></label>
+        <label class="block"><span class="lbl">Forma de pago</span><select class="inp" id="fx_forma">${Object.entries(FORMAS_PAGO).map(([k, l]) => `<option value="${k}" ${c.fx_forma === k ? 'selected' : ''}>${k} · ${esc(l)}</option>`).join('')}</select></label>
+      </div>
+      <div class="space-y-2" id="fx_rows">${fxRowsHTML()}</div>
+      <button class="btn btn-sm" data-act="fx-add">${ic('plus')}Agregar partida</button>
+      <div class="flex flex-wrap gap-4 text-sm">
+        <label class="flex items-center gap-2"><input type="checkbox" id="fx_iva" class="w-4 h-4 accent-orange-500" ${c.iva ? 'checked' : ''}>IVA 16%</label>
+        <label class="flex items-center gap-2"><input type="checkbox" id="fx_risr" class="w-4 h-4 accent-orange-500" ${c.retIsr ? 'checked' : ''}>Retención ISR 1.25% (RESICO a persona moral)</label>
+        <label class="flex items-center gap-2"><input type="checkbox" id="fx_riva" class="w-4 h-4 accent-orange-500" ${c.retIva ? 'checked' : ''}>Retención IVA 10.6667% (servicios a persona moral)</label>
+      </div>
+      <div class="rounded-xl bg-slate-50 p-3 text-sm grid grid-cols-2 gap-x-6" id="fx_tot">${fxTotHTML(t)}</div>
+      <p class="text-[12px] text-slate-500">Revisa la clave SAT de cada partida con tu contador: define cómo se clasifica tu venta. La que uses se recuerda para la próxima.</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn" data-act="fx-recalc">${ic('calculator')}Recalcular</button><button class="btn btn-primary" data-act="fx-timbrar" ${falta.length ? 'disabled' : ''}>${ic('stamp')}Timbrar factura</button></div>`, 'lg');
+}
+const fxTotHTML = t => `<span>Subtotal</span><b class="text-right">${money2(t.sub)}</b>${t.iva ? `<span>IVA 16%</span><b class="text-right">${money2(t.iva)}</b>` : ''}${t.risr ? `<span>Ret. ISR</span><b class="text-right">− ${money2(t.risr)}</b>` : ''}${t.riva ? `<span>Ret. IVA</span><b class="text-right">− ${money2(t.riva)}</b>` : ''}<span class="font-bold">Total</span><b class="text-right text-base">${money2(t.total)}</b>`;
+async function fxTimbrar(btn) {
+  fxLeer();
+  const c = fxCtx, cl = getRec('clientes', c.fx_cli);
+  if (!cl) { toast('Elige el cliente', 'error'); return; }
+  const rows = c.rows.filter(r => String(r.desc).trim() && num(r.cant) > 0 && num(r.pu) > 0);
+  if (!rows.length) { toast('Agrega al menos una partida con descripción, cantidad y precio', 'error'); return; }
+  const mala = rows.find(r => !/^\d{8}$/.test(String(r.clave).trim()));
+  if (mala) { toast(`La clave SAT de "${String(mala.desc).slice(0, 30)}" debe tener 8 dígitos`, 'error'); return; }
+  const forma = c.fx_metodo === 'PPD' ? '99' : c.fx_forma;
+  if (c.fx_metodo === 'PUE' && c.fx_forma === '99') { toast('Con PUE la forma de pago no puede ser "Por definir"', 'error'); return; }
+  const taxes = [...(c.iva ? [{ type: 'IVA', rate: 0.16 }] : []), ...(c.retIsr ? [{ type: 'ISR', rate: 0.0125, withholding: true }] : []), ...(c.retIva ? [{ type: 'IVA', rate: 0.106667, withholding: true }] : [])];
+  const body = {
+    customer: { legal_name: String(cl.razonSocial || cl.empresa).toUpperCase().trim(), tax_id: rfcN(cl.rfc), tax_system: String(cl.regimenFiscal), ...(cl.email ? { email: cl.email } : {}), address: { zip: String(cl.cpFiscal) } },
+    items: rows.map(r => ({ quantity: num(r.cant), product: { description: String(r.desc).trim(), product_key: String(r.clave).trim(), unit_key: r.unidad || 'H87', price: r2(r.pu), tax_included: false, taxes } })),
+    use: c.fx_uso, payment_form: forma, payment_method: c.fx_metodo,
+    ...(fapiCfg().serie ? { series: fapiCfg().serie } : {})
+  };
+  if (!confirm(`${fapiModo() === 'live' ? '¿Timbrar esta factura REAL ante el SAT?' : '¿Timbrar factura de PRUEBA?'}\n\n${body.customer.legal_name}\nTotal: ${money2(fxTotales().total)}`)) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = 'Timbrando…'; }
+  try {
+    const inv = await fapi('/invoices', { method: 'POST', body });
+    let rec = null;
+    try { const xml = await fapi(`/invoices/${inv.id}/xml`, { as: 'text' }); rec = cfdiParse(xml, `${inv.series || ''}${inv.folio_number || inv.id}.xml`); } catch (e) { console.warn('xml', e); }
+    rec = { ...(rec || { uuid: rfcN(inv.uuid), tipo: 'I', fecha: today(), emisorRfc: rfcN(fiscal().rfc), receptorRfc: body.customer.tax_id, receptorNombre: body.customer.legal_name, total: num(inv.total), subtotal: fxTotales().sub, ivaTras: fxTotales().iva, isrRet: fxTotales().risr, ivaRet: fxTotales().riva, metodoPago: c.fx_metodo, moneda: 'MXN', conceptos: [], pagos: [] }),
+      estado: 'Vigente', clienteId: cl.id, proyectoId: c.proyectoId || '', fapiId: inv.id, fapiModo: fapiModo(), prueba: fapiModo() !== 'live', nota: '' };
+    if (!rec.emisorRfc && fiscal().rfc) rec.emisorRfc = rfcN(fiscal().rfc);
+    const id = upsert('cfdi', rec);
+    const usadas = [...new Set([...rows.map(r => String(r.clave).trim()), ...(fapiCfg().clavesUsadas || [])])].slice(0, 12);
+    updateSettings({ facturapi: { ...fapiCfg(), clavesUsadas: usadas } });
+    if (c.proyectoId) { const p = getRec('proyectos', c.proyectoId); if (p) upsert('proyectos', { id: p.id, bitacora: [{ texto: `Factura ${rec.serie || ''}${rec.folio || ''} timbrada (${money2(rec.total)})${rec.prueba ? ' · PRUEBA' : ''}`, at: Date.now(), device: deviceLabel() }, ...(p.bitacora || [])] }, { silent: true }); }
+    commit(); closeModal(); fxCtx = null;
+    toast(rec.prueba ? 'Factura de prueba timbrada' : 'Factura timbrada ante el SAT', 'ok', 4000);
+    render(); openCfdi(id);
+  } catch (e) {
+    toast(e.message, 'error', 8000);
+    if (btn) { btn.disabled = false; btn.innerHTML = `${ic('stamp')}Timbrar factura`; try { lucide.createIcons(); } catch (x) {} }
+  }
+}
+async function fapiDescargar(id, fmt) {
+  const r = getRec('cfdi', id); if (!r || !r.fapiId) return;
+  try {
+    toast('Descargando…', 'info', 1500);
+    const blob = await fapi(`/invoices/${r.fapiId}/${fmt}`, { as: 'blob' });
+    const url = URL.createObjectURL(blob);
+    if (fmt === 'pdf') window.open(url, '_blank');
+    else { const a = document.createElement('a'); a.href = url; a.download = `${cfdiFolio(r)}_${r.uuid}.${fmt}`; document.body.appendChild(a); a.click(); a.remove(); }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { toast(e.message, 'error', 6000); }
+}
+async function fapiEnviar(id) {
+  const r = getRec('cfdi', id); if (!r || !r.fapiId) return;
+  const cl = getRec('clientes', r.clienteId);
+  const email = prompt('Enviar la factura (PDF y XML) al correo:', (cl && cl.email) || '');
+  if (!email) return;
+  try { await fapi(`/invoices/${r.fapiId}/email`, { method: 'POST', body: { email: email.trim() } }); toast('Factura enviada por correo', 'ok'); }
+  catch (e) { toast(e.message, 'error', 6000); }
+}
+async function fapiCancelar(id) {
+  const r = getRec('cfdi', id); if (!r || !r.fapiId) return;
+  const motivo = (document.getElementById('cf_motivo') || {}).value || '02';
+  if (!confirm(`¿Cancelar ${cfdiFolio(r)} ante el SAT?\nMotivo: ${motivo} · ${MOTIVOS_CANC[motivo]}\n\nEsto no se puede deshacer.`)) return;
+  try {
+    const inv = await fapi(`/invoices/${r.fapiId}?motive=${motivo}`, { method: 'DELETE' });
+    const st = String(inv.status || ''), cs = String(inv.cancellation_status || '');
+    const hecha = st === 'canceled';
+    upsert('cfdi', { id: r.id, estado: hecha ? 'Cancelada' : r.estado, cancelacion: hecha ? 'aceptada' : (cs || 'pendiente'), nota: [r.nota, `Cancelación ${hecha ? 'aceptada' : 'solicitada'} ${fmtDate(today())} · motivo ${motivo}`].filter(Boolean).join(' · ') });
+    closeModal(); toast(hecha ? 'Factura cancelada' : 'Cancelación solicitada: el cliente debe aceptarla en el buzón del SAT', hecha ? 'ok' : 'info', 6000); render();
+  } catch (e) { toast(e.message, 'error', 8000); }
+}
+const fapiBloqueCfdi = r => !r.fapiId ? '' : `<div class="rounded-xl border ${r.prueba ? 'border-sky-200 bg-sky-50' : 'border-slate-200'} p-3 space-y-2">
+    <div class="text-sm font-semibold">${ic('stamp')} Timbrada desde el Centro de Control${r.prueba ? ' · <span class="text-sky-700">PRUEBA sin validez</span>' : ''}${r.cancelacion && r.cancelacion !== 'aceptada' ? ` · cancelación ${esc(r.cancelacion)}` : ''}</div>
+    <div class="flex flex-wrap gap-2 justify-end"><button class="btn btn-sm" data-act="fp-pdf" data-id="${r.id}">${ic('file-text')}PDF</button><button class="btn btn-sm" data-act="fp-xml" data-id="${r.id}">${ic('file-code')}XML</button><button class="btn btn-sm" data-act="fp-mail" data-id="${r.id}">${ic('mail')}Enviar por correo</button></div>
+    ${cfdiVig(r) || r.prueba ? `<div class="flex flex-wrap gap-2 items-end justify-end"><label class="block flex-1 min-w-[220px]"><span class="lbl">Motivo de cancelación</span><select class="inp" id="cf_motivo">${Object.entries(MOTIVOS_CANC).map(([k, l]) => `<option value="${k}">${k} · ${esc(l)}</option>`).join('')}</select></label><button class="btn btn-sm text-red-700" data-act="fp-cancel" data-id="${r.id}">${ic('x-circle')}Cancelar ante el SAT</button></div>` : ''}
+  </div>`;
+
+document.addEventListener('change', e => { if (e.target && e.target.id === 'fx_cli' && fxCtx) { fxLeer(); const cl = getRec('clientes', fxCtx.fx_cli); if (cl) { fxCtx.fx_uso = cl.usoCFDI || fxCtx.fx_uso; fxCtx.retIsr = (fiscal().regimen || '626') === '626' && rfcN(cl.rfc).length === 12; } fxRender(); } });
+document.addEventListener('input', e => { if (fxCtx && e.target && (e.target.dataset.fx || /^fx_(iva|risr|riva)$/.test(e.target.id))) { fxLeer(); const box = document.getElementById('fx_tot'); if (box) box.innerHTML = fxTotHTML(fxTotales()); } });
+document.addEventListener('change', e => { if (fxCtx && e.target && /^fx_(iva|risr|riva)$/.test(e.target.id)) { fxLeer(); const box = document.getElementById('fx_tot'); if (box) box.innerHTML = fxTotHTML(fxTotales()); } });
+Object.assign(H, {
+  'fp-config': () => openFapiConfig(),
+  'fp-save': () => { if (fapiGuardarCfg()) { closeModal(); toast('Ajustes de facturación guardados', 'ok'); render(); } },
+  'fp-borrar': () => { if (!confirm('¿Borrar las llaves de Facturapi de este sistema? Tendrás que capturarlas de nuevo para facturar.')) return; updateSettings({ facturapi: { ...fapiCfg(), keyTest: '', keyLive: '', modo: 'test' } }); closeModal(); toast('Llaves borradas', 'ok'); render(); },
+  'fp-probar': async el => { const prev = { ...fapiCfg() }; if (!fapiGuardarCfg()) return; el.disabled = true; try { await fapi('/invoices?limit=1'); toast(`Conexión correcta con Facturapi (${fapiModo() === 'live' ? 'producción' : 'pruebas'})`, 'ok', 5000); } catch (e) { toast(e.message, 'error', 7000); } el.disabled = false; },
+  'fx-new': el => openFactura({ proyectoId: el.dataset.pid || '', clienteId: el.dataset.cid || '' }),
+  'fx-add': () => { fxLeer(); fxCtx.rows.push({ desc: '', cant: 1, pu: '', clave: fapiCfg().claveDef || '', unidad: 'H87' }); fxRender(); },
+  'fx-del': el => { fxLeer(); if (fxCtx.rows.length > 1) fxCtx.rows.splice(+el.dataset.i, 1); fxRender(); },
+  'fx-recalc': () => { fxLeer(); fxRender(); },
+  'fx-edit-cli': el => { const id = el.dataset.id; fxCtx = null; closeModal(); openClienteForm(id); },
+  'fx-timbrar': el => fxTimbrar(el),
+  'fp-pdf': el => fapiDescargar(el.dataset.id, 'pdf'),
+  'fp-xml': el => fapiDescargar(el.dataset.id, 'xml'),
+  'fp-mail': el => fapiEnviar(el.dataset.id),
+  'fp-cancel': el => fapiCancelar(el.dataset.id)
 });
 
 </script>
