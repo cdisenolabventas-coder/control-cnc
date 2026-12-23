@@ -124,7 +124,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.10.3';
+const APP_VERSION = '1.10.4';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -1448,7 +1448,7 @@ function openExpediente(id) {
     </div>
     ${quoteCard(p)}
     ${p.notas ? `<div class="rounded-xl bg-amber-50 border border-amber-100 p-3 text-sm whitespace-pre-line">${esc(p.notas)}</div>` : ''}
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap justify-end gap-2">
       <button class="btn btn-sm" data-act="edit-proyecto" data-id="${p.id}">${ic('pencil')}Editar</button>
       <button class="btn btn-sm" data-act="new-mov" data-tipo="ingreso" data-pid="${p.id}">${ic('banknote')}Registrar pago</button>${bancoListo(bkKind(p.conIVA)) ? `<button class="btn btn-sm" data-act="ficha-proy" data-id="${p.id}" title="Ficha de pago · ${BK[bkKind(p.conIVA)].titulo}">${ic('landmark')}Ficha de pago</button>` : ''}
       <button class="btn btn-sm" data-act="new-compra" data-pid="${p.id}">${ic('shopping-cart')}Compra</button>
@@ -4579,8 +4579,8 @@ function dpPanel(p) {
   const docs = dpOf(p.id); const res = dpResumen(p);
   const totC = res.reduce((t, r) => t + r.cant, 0), totE = res.reduce((t, r) => t + Math.min(r.cant, r.entregado), 0);
   const sal = list('salidas').filter(s => s.proyectoId === p.id);
-  return `<div><div class="flex items-center justify-between gap-2 mb-2 flex-wrap"><div class="font-bold">Remisiones, informes y documentos</div>
-      <div class="flex flex-wrap gap-1">${Object.entries(DP_TIPOS).map(([k, t]) => `<button class="btn btn-sm" data-act="dp-new" data-tipo="${k}" data-pid="${p.id}">${ic(t.icon)}${k === 'remision' ? 'Remisión' : k === 'informe' ? 'Informe' : k === 'acta' ? 'Acta' : 'Orden de trabajo'}</button>`).join('')}<button class="btn btn-sm" data-act="sal-new-proj" data-pid="${p.id}">${ic('arrow-up-from-line')}Salida a proceso externo</button></div></div>
+  return `<div><div class="flex items-center justify-between gap-2 mb-2 flex-wrap"><div class="font-bold text-left mr-auto">Remisiones, informes y documentos</div>
+      <div class="flex flex-wrap justify-end gap-1 ml-auto">${Object.entries(DP_TIPOS).map(([k, t]) => `<button class="btn btn-sm" data-act="dp-new" data-tipo="${k}" data-pid="${p.id}">${ic(t.icon)}${k === 'remision' ? 'Remisión' : k === 'informe' ? 'Informe' : k === 'acta' ? 'Acta' : 'Orden de trabajo'}</button>`).join('')}<button class="btn btn-sm" data-act="sal-new-proj" data-pid="${p.id}">${ic('arrow-up-from-line')}Salida a proceso externo</button></div></div>
     <div class="rounded-xl bg-slate-50 p-3 mb-2"><div class="flex justify-between text-sm"><span>Entregado al cliente</span><b>${totE} de ${totC} pzas</b></div><div class="h-2 rounded-full bg-slate-200 mt-1 overflow-hidden"><div class="h-full bg-teal-600" style="width:${totC ? Math.round(totE / totC * 100) : 0}%"></div></div></div>
     ${docs.length || sal.length ? `<div class="space-y-2">${docs.slice().reverse().map(d => `<div class="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2"><button class="flex-1 min-w-0 text-left" data-act="dp-edit" data-id="${d.id}"><div class="text-sm font-semibold truncate">${esc(d.folio)} · ${esc(DP_TIPOS[d.tipo].l)}</div><div class="text-[11px] text-slate-500">${fmtDate(d.fecha)}${d.tipo === 'remision' ? ` · ${(d.items || []).reduce((t, i) => t + num(i.cant), 0)} pzas${d.recibe ? ' · recibió ' + esc(d.recibe) : ''}` : ''}${d.tipo === 'informe' ? ` · avance ${num(d.avance)}%` : ''}${d.estado === 'Cancelada' ? ' · cancelada' : ''}</div></button>
         <button class="btn btn-ghost btn-sm" data-act="dp-print" data-id="${d.id}" aria-label="Imprimir">${ic('printer')}</button>${d.tipo !== 'ot' ? `<button class="btn btn-ghost btn-sm" data-act="dp-wa" data-id="${d.id}" aria-label="WhatsApp">${ic('message-circle')}</button>` : ''}</div>`).join('')}
