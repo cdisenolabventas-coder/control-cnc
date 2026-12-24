@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.12.1';
+const APP_VERSION = '1.12.2';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -5784,7 +5784,7 @@ Object.assign(H, {
 const FAPI_BASE = 'https://www.facturapi.io/v2';
 const FORMAS_PAGO = { '03':'Transferencia electrónica', '01':'Efectivo', '02':'Cheque nominativo', '04':'Tarjeta de crédito', '28':'Tarjeta de débito', '99':'Por definir' };
 const UNIDADES_SAT = { H87:'Pieza', E48:'Unidad de servicio', ACT:'Actividad', KGM:'Kilogramo', MTR:'Metro', MTK:'Metro cuadrado', XBX:'Caja', SET:'Juego' };
-const MOTIVOS_CANC = { '02':'Comprobante emitido con errores sin relación', '03':'No se llevó a cabo la operación', '04':'Operación nominativa relacionada en una factura global' };
+const MOTIVOS_CANC = { '01':'Comprobante emitido con errores con relación (se sustituye por otra factura)', '02':'Comprobante emitido con errores sin relación', '03':'No se llevó a cabo la operación', '04':'Operación nominativa relacionada en una factura global' };
 const fapiCfg = () => db.settings.facturapi || {};
 const fapiModo = () => fapiCfg().modo === 'live' ? 'live' : 'test';
 const fapiKey = () => fapiModo() === 'live' ? (fapiCfg().keyLive || '') : (fapiCfg().keyTest || '');
@@ -5954,20 +5954,50 @@ async function fapiEnviar(id) {
 async function fapiCancelar(id) {
   const r = getRec('cfdi', id); if (!r || !r.fapiId) return;
   const motivo = (document.getElementById('cf_motivo') || {}).value || '02';
-  if (!confirm(`¿Cancelar ${cfdiFolio(r)} ante el SAT?\nMotivo: ${motivo} · ${MOTIVOS_CANC[motivo]}\n\nEsto no se puede deshacer.`)) return;
+  let sust = '';
+  if (motivo === '01') {
+    sust = rfcN((document.getElementById('cf_sust') || {}).value || '');
+    if (!/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(sust)) { toast('Con el motivo 01 elige la factura que sustituye a esta (primero tímbrala)', 'error', 6000); return; }
+  }
+  if (!confirm(`¿Cancelar ${cfdiFolio(r)} ante el SAT?\nMotivo: ${motivo} · ${MOTIVOS_CANC[motivo]}${sust ? '\nLa sustituye: ' + sust : ''}\n\nEsto no se puede deshacer.`)) return;
   try {
-    const inv = await fapi(`/invoices/${r.fapiId}?motive=${motivo}`, { method: 'DELETE' });
-    const st = String(inv.status || ''), cs = String(inv.cancellation_status || '');
-    const hecha = st === 'canceled';
-    upsert('cfdi', { id: r.id, estado: hecha ? 'Cancelada' : r.estado, cancelacion: hecha ? 'aceptada' : (cs || 'pendiente'), nota: [r.nota, `Cancelación ${hecha ? 'aceptada' : 'solicitada'} ${fmtDate(today())} · motivo ${motivo}`].filter(Boolean).join(' · ') });
-    closeModal(); toast(hecha ? 'Factura cancelada' : 'Cancelación solicitada: el cliente debe aceptarla en el buzón del SAT', hecha ? 'ok' : 'info', 6000); render();
+    const inv = await fapi(`/invoices/${r.fapiId}?motive=${motivo}${sust ? '&substitution=' + sust : ''}`, { method: 'DELETE' });
+    fapiAplicarEstado(r, inv, motivo);
+    closeModal(); render(); openCfdi(r.id);
   } catch (e) { toast(e.message, 'error', 8000); }
 }
-const fapiBloqueCfdi = r => !r.fapiId ? '' : `<div class="rounded-xl border ${r.prueba ? 'border-sky-200 bg-sky-50' : 'border-slate-200'} p-3 space-y-2">
-    <div class="text-sm font-semibold">${ic('stamp')} Timbrada desde el Centro de Control${r.prueba ? ' · <span class="text-sky-700">PRUEBA sin validez</span>' : ''}${r.cancelacion && r.cancelacion !== 'aceptada' ? ` · cancelación ${esc(r.cancelacion)}` : ''}</div>
-    <div class="flex flex-wrap gap-2 justify-end"><button class="btn btn-sm" data-act="fp-pdf" data-id="${r.id}">${ic('file-text')}PDF</button><button class="btn btn-sm" data-act="fp-xml" data-id="${r.id}">${ic('file-code')}XML</button><button class="btn btn-sm" data-act="fp-mail" data-id="${r.id}">${ic('mail')}Enviar por correo</button></div>
-    ${cfdiVig(r) || r.prueba ? `<div class="flex flex-wrap gap-2 items-end justify-end"><label class="block flex-1 min-w-[220px]"><span class="lbl">Motivo de cancelación</span><select class="inp" id="cf_motivo">${Object.entries(MOTIVOS_CANC).map(([k, l]) => `<option value="${k}">${k} · ${esc(l)}</option>`).join('')}</select></label><button class="btn btn-sm text-red-700" data-act="fp-cancel" data-id="${r.id}">${ic('x-circle')}Cancelar ante el SAT</button></div>` : ''}
+function fapiAplicarEstado(r, inv, motivo) {
+  const st = String(inv.status || ''), cs = String(inv.cancellation_status || '');
+  const hecha = st === 'canceled';
+  const patch = { id: r.id, estado: hecha ? 'Cancelada' : r.estado, cancelacion: hecha ? 'aceptada' : (cs === 'rejected' ? 'rechazada' : 'pendiente') };
+  if (motivo) patch.nota = [r.nota, `Cancelación ${hecha ? 'aceptada' : 'solicitada'} ${fmtDate(today())} · motivo ${motivo}`].filter(Boolean).join(' · ');
+  upsert('cfdi', patch);
+  toast(hecha ? 'Factura cancelada' : patch.cancelacion === 'rechazada' ? 'El cliente rechazó la cancelación' : 'Cancelación solicitada: el cliente debe aceptarla en su buzón del SAT (tiene 3 días hábiles; si no responde, se cancela sola)', hecha ? 'ok' : 'info', 7000);
+}
+async function fapiConsultarCanc(id) {
+  const r = getRec('cfdi', id); if (!r || !r.fapiId) return;
+  try { const inv = await fapi(`/invoices/${r.fapiId}`); fapiAplicarEstado(r, inv); closeModal(); render(); openCfdi(r.id); }
+  catch (e) { toast(e.message, 'error', 7000); }
+}
+const fapiBloqueCfdi = r => {
+  if (!r.fapiId) return (cfdiDir(r) === 'emitida' && r.estado !== 'Cancelada' && (r.tipo === 'I' || r.tipo === 'E' || r.tipo === 'P'))
+    ? `<div class="rounded-xl border border-slate-200 p-3 text-sm text-slate-600">${ic('info')} Esta factura se timbró fuera del Centro de Control (subiste su XML). Para cancelarla entra al portal donde la emitiste (Ecofactura o el del SAT) y después cambia aquí el estado a <b>Cancelada</b>.</div>` : '';
+  const pend = r.cancelacion && r.cancelacion !== 'aceptada';
+  const sustOpts = list('cfdi').filter(x => x.id !== r.id && x.tipo === r.tipo && x.estado !== 'Cancelada' && cfdiDir(x) === 'emitida' && x.receptorRfc === r.receptorRfc && !!x.prueba === !!r.prueba)
+    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  return `<div class="rounded-xl border ${r.prueba ? 'border-sky-200 bg-sky-50' : 'border-slate-200'} p-3 space-y-2">
+    <div class="text-sm font-semibold">${ic('stamp')} Timbrada desde el Centro de Control${r.prueba ? ' · <span class="text-sky-700">PRUEBA sin validez</span>' : ''}${r.estado === 'Cancelada' ? ' · <span class="text-red-700">CANCELADA</span>' : ''}</div>
+    <div class="flex flex-wrap gap-2 justify-end"><button class="btn btn-sm" data-act="fp-pdf" data-id="${r.id}">${ic('file-text')}PDF</button><button class="btn btn-sm" data-act="fp-xml" data-id="${r.id}">${ic('file-code')}XML</button>${r.estado !== 'Cancelada' ? `<button class="btn btn-sm" data-act="fp-mail" data-id="${r.id}">${ic('mail')}Enviar por correo</button>` : ''}</div>
+    ${pend ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 text-amber-900 text-sm p-2"><span>${ic('hourglass')} Cancelación ${esc(r.cancelacion)}${r.cancelacion === 'pendiente' ? ': esperando que el cliente la acepte en el SAT' : ''}.</span><button class="btn btn-sm" data-act="fp-estado" data-id="${r.id}">${ic('refresh-cw')}Consultar estado</button></div>` : ''}
+    ${r.estado !== 'Cancelada' && r.cancelacion !== 'pendiente' ? `<details class="rounded-lg border border-red-200 bg-white"><summary class="cursor-pointer px-3 py-2 text-sm font-semibold text-red-700">${ic('x-circle')} Cancelar esta factura ante el SAT</summary>
+      <div class="p-3 space-y-2">
+        <label class="block"><span class="lbl">Motivo</span><select class="inp" id="cf_motivo" onchange="document.getElementById('cf_sust_box').style.display = this.value === '01' ? '' : 'none'">${Object.entries(MOTIVOS_CANC).map(([k, l]) => `<option value="${k}" ${k === '02' ? 'selected' : ''}>${k} · ${esc(l)}</option>`).join('')}</select></label>
+        <label class="block" id="cf_sust_box" style="display:none"><span class="lbl">Factura que la sustituye (timbra primero la corregida)</span><select class="inp" id="cf_sust"><option value="">— Elige —</option>${sustOpts.map(x => `<option value="${esc(x.uuid)}">${esc(cfdiFolio(x))} · ${fmtDate(x.fecha)} · ${money2(x.total)}</option>`).join('')}</select></label>
+        <p class="text-[12px] text-slate-500">Si la factura pasa de $1,000 y ya pasaron más de 24 horas, el cliente debe aceptar la cancelación en su buzón del SAT. Si tenía errores (precio, datos, conceptos), usa el motivo 01: timbra primero la nueva y luego cancela esta indicando la que la sustituye.</p>
+        <div class="flex justify-end"><button class="btn btn-sm text-red-700" data-act="fp-cancel" data-id="${r.id}">${ic('x-circle')}Cancelar ante el SAT</button></div>
+      </div></details>` : ''}
   </div>`;
+};
 
 document.addEventListener('change', e => { if (e.target && e.target.id === 'fx_cli' && fxCtx) { fxLeer(); const cl = getRec('clientes', fxCtx.fx_cli); if (cl) { fxCtx.fx_uso = cl.usoCFDI || fxCtx.fx_uso; fxCtx.retIsr = (fiscal().regimen || '626') === '626' && rfcN(cl.rfc).length === 12; } fxRender(); } });
 document.addEventListener('input', e => { if (fxCtx && e.target && (e.target.dataset.fx || /^fx_(iva|risr|riva)$/.test(e.target.id))) { fxLeer(); const box = document.getElementById('fx_tot'); if (box) box.innerHTML = fxTotHTML(fxTotales()); } });
@@ -5986,7 +6016,8 @@ Object.assign(H, {
   'fp-pdf': el => fapiDescargar(el.dataset.id, 'pdf'),
   'fp-xml': el => fapiDescargar(el.dataset.id, 'xml'),
   'fp-mail': el => fapiEnviar(el.dataset.id),
-  'fp-cancel': el => fapiCancelar(el.dataset.id)
+  'fp-cancel': el => fapiCancelar(el.dataset.id),
+  'fp-estado': el => fapiConsultarCanc(el.dataset.id)
 });
 
 
