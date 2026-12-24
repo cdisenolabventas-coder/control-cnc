@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.12.2';
+const APP_VERSION = '1.12.3';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -3134,7 +3134,7 @@ const BR_CSS = `
 function brDoc({ title, kicker, h1, folio = [], body, autoPrint = true, extraCss = '', dot = true }) {
   const D = brDatos();
   return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>${BR_FONTS}<style>${BR_CSS}${extraCss}</style></head><body>
-  <div class="acciones"><button onclick="print()">Imprimir / guardar PDF</button><button class="sec" onclick="close()">Cerrar</button></div>
+  <div class="acciones"><button onclick="print()">Imprimir / guardar PDF</button><button class="sec" onclick="if(window.opener||history.length<=1){window.close()};setTimeout(function(){if(!window.closed){if(history.length>1){history.back()}else{document.body.innerHTML='<p style=&quot;font:16px system-ui;text-align:center;margin-top:40vh&quot;>Ya puedes cerrar esta pestaña.</p>'}}},200)">Cerrar</button></div>
   <div class="hoja">
     <div class="franjas">${brFranjas(96, BR.ambar)}</div>
     <div class="mem">${brLogoH(205)}<div class="ct">${D.razon ? `<b>${esc(D.razon)}</b><br>` : ''}${D.rfc ? `RFC ${esc(D.rfc)}<br>` : ''}${esc(D.tel)}<br>${D.email ? esc(D.email) + '<br>' : ''}${esc(D.web)}<br>${esc(D.ig)}</div></div>
@@ -3445,7 +3445,7 @@ function posTicket(id, auto) {
   table{width:100%;border-collapse:collapse}td{padding:1mm 0;vertical-align:top}.ln{border-top:1px dashed ${BR.nogal500};margin:2mm 0}.tot{font:700 13pt 'Barlow Semi Condensed','Arial Narrow',Arial,sans-serif}
   .bt{display:flex;gap:6px;justify-content:center;margin:10px}.bt button{font:700 10pt 'DM Sans',sans-serif;border:0;border-radius:10px;padding:8px 14px;background:${BR.nogal};color:${BR.hueso}}
   @media print{body{background:#fff}.t{margin:0;width:auto;padding:0}.bt{display:none}}</style></head><body>
-  <div class="bt"><button onclick="print()">Imprimir</button><button onclick="close()" style="background:#fff;color:${BR.nogal};box-shadow:inset 0 0 0 1px ${BR.arena}">Cerrar</button></div>
+  <div class="bt"><button onclick="print()">Imprimir</button><button onclick="if(window.opener||history.length<=1){window.close()};setTimeout(function(){if(!window.closed){if(history.length>1){history.back()}else{document.body.innerHTML='<p style=&quot;font:16px system-ui;text-align:center;margin-top:40vh&quot;>Ya puedes cerrar esta pestaña.</p>'}}},200)" style="background:#fff;color:${BR.nogal};box-shadow:inset 0 0 0 1px ${BR.arena}">Cerrar</button></div>
   <div class="t"><div class="c">${brLogoH(170)}</div><div class="c" style="font-size:8pt;color:${BR.nogal500};margin-top:2mm">${D.razon ? esc(D.razon) + '<br>' : ''}${D.rfc ? 'RFC ' + esc(D.rfc) + '<br>' : ''}${esc(D.dir)}<br>${esc(D.tel)} · ${esc(D.web)}</div>
   <div class="ln"></div><div class="h">Ticket ${esc(v.folio)}</div><div>${fmtDate(v.fecha)} · ${esc(v.hora || '')}${v.clienteId ? '<br>Cliente: ' + esc(clientShort(v)) : ''}</div>${v.estado === 'Cancelada' ? '<div class="h" style="color:#b91c1c">CANCELADA</div>' : ''}
   <div class="ln"></div><table>${(v.items || []).map(it => `<tr><td colspan="2">${esc(it.nombre)}</td></tr><tr><td>${num(it.cant)} × ${money2(it.pu)}</td><td class="r">${money2(num(it.cant) * num(it.pu))}</td></tr>`).join('')}</table>
