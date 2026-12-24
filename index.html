@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.12.1';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -5183,7 +5183,7 @@ function cfdiParse(text, nombre) {
   return {
     uuid, version: A(root, 'Version'), tipo: A(root, 'TipoDeComprobante'), fecha: f.slice(0, 10), hora: f.slice(11, 16), serie: A(root, 'Serie'), folio: A(root, 'Folio'),
     emisorRfc: rfcN(A(em, 'Rfc')), emisorNombre: A(em, 'Nombre'), regimenEmisor: A(em, 'RegimenFiscal'),
-    receptorRfc: rfcN(A(re, 'Rfc')), receptorNombre: A(re, 'Nombre'), usoCFDI: A(re, 'UsoCFDI'), regimenReceptor: A(re, 'RegimenFiscalReceptor'),
+    receptorRfc: rfcN(A(re, 'Rfc')), receptorNombre: A(re, 'Nombre'), usoCFDI: A(re, 'UsoCFDI'), regimenReceptor: A(re, 'RegimenFiscalReceptor'), cpReceptor: A(re, 'DomicilioFiscalReceptor'),
     metodoPago: A(root, 'MetodoPago'), formaPago: A(root, 'FormaPago'), moneda: A(root, 'Moneda') || 'MXN', tc: num(A(root, 'TipoCambio')) || 1,
     subtotal: num(A(root, 'SubTotal')), descuento: num(A(root, 'Descuento')), total: num(A(root, 'Total')),
     ivaTras: r2(tot('Traslados', 'Traslado', '002')), iepsTras: r2(tot('Traslados', 'Traslado', '003')), isrRet: r2(tot('Retenciones', 'Retencion', '001')), ivaRet: r2(tot('Retenciones', 'Retencion', '002')),
@@ -5235,7 +5235,7 @@ function openFiscalConfig() {
 
 /* ---------- Cálculo fiscal del mes ---------- */
 function cfdiPagadoDe(uuid) { // complementos vigentes que pagan una factura PPD
-  return list('cfdi').filter(p => p.tipo === 'P' && cfdiVig(p)).flatMap(p => (p.pagos || []).filter(d => d.uuidDoc === uuid).map(d => ({ ...d, pago: p })));
+  return list('cfdi').filter(p => p.tipo === 'P' && p.estado !== 'Cancelada').flatMap(p => (p.pagos || []).filter(d => d.uuidDoc === uuid).map(d => ({ ...d, pago: p })));
 }
 function cfdiMes(ym) {
   const cf = list('cfdi'), byU = Object.fromEntries(cf.map(x => [x.uuid, x])), iva = num(db.settings.iva) || 16;
@@ -5287,7 +5287,7 @@ PAGES.contabilidad = () => {
   const head = `<div class="card flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0"><div class="font-bold">Contabilidad y facturas</div>
         <div class="text-sm text-slate-500">${f.rfc ? `<span class="font-mono">${esc(f.rfc)}</span> · ${esc(REGIMENES[f.regimen || '626'] || f.regimen)}` : 'Sube tus XML (emitidos y recibidos) y el sistema detecta tu RFC.'} · ${cf.length} CFDI guardados</div></div>
-      <div class="flex flex-wrap gap-2 justify-end"><button class="btn btn-primary" data-act="fx-new">${ic('stamp')}Nueva factura</button>${up.replace('btn btn-primary', 'btn')}<button class="btn" data-act="fp-config">${ic('key-round')}Facturapi${fapiListo() ? (fapiModo() === 'live' ? ' · producción' : ' · pruebas') : ''}</button><button class="btn" data-act="fiscal-config">${ic('id-card')}Datos fiscales</button>${csfBtn('cliente', 'Constancia de cliente')}<button class="btn" data-act="conta-print">${ic('printer')}Reporte para el contador</button><button class="btn" data-act="conta-xls" title="Archivo para Excel; si Excel avisa del formato, elige abrirlo de todas formas">${ic('file-spreadsheet')}Excel</button></div></div>
+      <div class="flex flex-wrap gap-2 justify-end"><button class="btn btn-primary" data-act="fx-new">${ic('stamp')}Nueva factura</button><button class="btn" data-act="rp-picker">${ic('receipt')}Complemento de pago</button>${up.replace('btn btn-primary', 'btn')}<button class="btn" data-act="fp-config">${ic('key-round')}Facturapi${fapiListo() ? (fapiModo() === 'live' ? ' · producción' : ' · pruebas') : ''}</button><button class="btn" data-act="fiscal-config">${ic('id-card')}Datos fiscales</button>${csfBtn('cliente', 'Constancia de cliente')}<button class="btn" data-act="conta-print">${ic('printer')}Reporte para el contador</button><button class="btn" data-act="conta-xls" title="Archivo para Excel; si Excel avisa del formato, elige abrirlo de todas formas">${ic('file-spreadsheet')}Excel</button></div></div>
     <div class="flex flex-wrap items-center gap-2">
       ${[['resumen', 'Resumen del mes', 'calculator'], ['emitidas', 'Emitidas', 'arrow-up-right'], ['recibidas', 'Recibidas (gastos)', 'arrow-down-left'], ['anual', `Año ${anio}`, 'calendar-range']].map(([k, l, i]) => `<button class="btn btn-sm ${tab === k ? 'btn-primary' : ''}" data-act="ct-tab" data-v="${k}">${ic(i)}${l}</button>`).join('')}
       <span class="flex-1"></span><label class="flex items-center gap-2 text-sm text-slate-500">Mes <input type="month" class="inp !w-auto" data-f="ctMes" value="${ym}"></label></div>`;
@@ -5399,7 +5399,7 @@ function openCfdi(id) {
       ${(r.conceptos || []).length ? `<div><div class="lbl">Conceptos${r.nConceptos > r.conceptos.length ? ` (primeros ${r.conceptos.length} de ${r.nConceptos})` : ''}</div><table class="tbl text-sm"><tbody>${r.conceptos.map(c => `<tr><td class="w-12 text-right tabular-nums">${c.c}</td><td>${esc(c.d)}<div class="text-[11px] text-slate-400">${esc(c.clave)}</div></td><td class="text-right tabular-nums">${money2(c.imp)}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${r.tipo === 'P' ? `<div><div class="lbl">Facturas que paga</div><table class="tbl text-sm"><tbody>${(r.pagos || []).map(p => { const inv = byU[p.uuidDoc]; return `<tr ${inv ? `class="row-link" data-act="cfdi-open" data-id="${inv.id}"` : ''}><td>${fmtDateShort(p.fecha)}</td><td>${inv ? esc(cfdiFolio(inv)) : `<span class="text-amber-700 font-mono text-[11px]">${esc(p.uuidDoc)} · XML no subido</span>`}${p.parcialidad ? `<div class="text-[11px] text-slate-400">Parcialidad ${esc(p.parcialidad)} · saldo ${money2(p.saldoInsoluto)}</div>` : ''}</td><td class="text-right tabular-nums">${money2(p.impPagado)} ${esc(p.monedaDR || '')}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
       ${r.tipo === 'I' && r.metodoPago === 'PPD' ? `<div><div class="lbl">Pagos recibidos (complementos)</div>${pags.length ? `<table class="tbl text-sm"><tbody>${pags.map(p => `<tr class="row-link" data-act="cfdi-open" data-id="${p.pago.id}"><td>${fmtDateShort(p.fecha)}</td><td>${esc(cfdiFolio(p.pago))}</td><td class="text-right tabular-nums">${money2(p.impPagado)}</td></tr>`).join('')}</tbody></table>` : '<p class="text-sm text-slate-500">Sin complementos de pago todavía.</p>'}
-        <p class="text-sm mt-1">Saldo: <b>${money2(r.total - pags.reduce((s, p) => s + p.impPagado, 0))}${mon}</b></p></div>` : ''}
+        <div class="flex flex-wrap items-center justify-between gap-2 mt-1"><p class="text-sm">Saldo: <b>${money2(r.total - pags.reduce((s, p) => s + p.impPagado, 0))}${mon}</b></p>${d === 'emitida' && r.estado !== 'Cancelada' && r.total - pags.reduce((s, p) => s + p.impPagado, 0) > 0.009 ? `<button class="btn btn-sm btn-primary" data-act="rp-new" data-id="${r.id}">${ic('stamp')}Registrar pago y emitir complemento</button>` : ''}</div></div>` : ''}
       <div class="grid sm:grid-cols-2 gap-3">
         <label class="block"><span class="lbl">Estado en el SAT</span><select class="inp" id="cf_estado"><option ${cfdiVig(r) ? 'selected' : ''}>Vigente</option><option ${!cfdiVig(r) ? 'selected' : ''}>Cancelada</option></select></label>
         <label class="block"><span class="lbl">Proyecto</span><select class="inp" id="cf_proy"><option value="">— Sin proyecto —</option>${projs.map(p => `<option value="${p.id}" ${p.id === r.proyectoId ? 'selected' : ''}>${esc((p.folio ? p.folio + ' · ' : '') + (p.nombre || p.titulo || ''))}${p.clienteId && p.clienteId === r.clienteId ? ' ★' : ''}</option>`).join('')}</select></label>
@@ -5879,7 +5879,7 @@ function fxRender() {
       <div class="grid sm:grid-cols-3 gap-3">
         <label class="block"><span class="lbl">Uso del CFDI</span><select class="inp" id="fx_uso">${Object.entries(USOS_CFDI).filter(([k]) => k !== 'CP01').map(([k, l]) => `<option value="${k}" ${c.fx_uso === k ? 'selected' : ''}>${k} · ${esc(l)}</option>`).join('')}</select></label>
         <label class="block"><span class="lbl">Método de pago</span><select class="inp" id="fx_metodo"><option value="PUE" ${c.fx_metodo === 'PUE' ? 'selected' : ''}>PUE · ya está pagada</option><option value="PPD" ${c.fx_metodo === 'PPD' ? 'selected' : ''}>PPD · se pagará después o en partes</option></select></label>
-        <label class="block"><span class="lbl">Forma de pago</span><select class="inp" id="fx_forma">${Object.entries(FORMAS_PAGO).map(([k, l]) => `<option value="${k}" ${c.fx_forma === k ? 'selected' : ''}>${k} · ${esc(l)}</option>`).join('')}</select></label>
+        <label class="block"><span class="lbl">Forma de pago</span><select class="inp" id="fx_forma">${['03', '01', '02', '04', '28', '99'].map(k => [k, FORMAS_PAGO[k]]).map(([k, l]) => `<option value="${k}" ${c.fx_forma === k ? 'selected' : ''}>${k} · ${esc(l)}</option>`).join('')}</select></label>
       </div>
       <div class="space-y-2" id="fx_rows">${fxRowsHTML()}</div>
       <button class="btn btn-sm" data-act="fx-add">${ic('plus')}Agregar partida</button>
@@ -5988,6 +5988,105 @@ Object.assign(H, {
   'fp-mail': el => fapiEnviar(el.dataset.id),
   'fp-cancel': el => fapiCancelar(el.dataset.id)
 });
+
+
+/* =====================================================================
+   COMPLEMENTOS DE PAGO (v1.12.1) · REP / CFDI tipo P con Facturapi
+   ===================================================================== */
+function repDatos(inv) {
+  const pag = cfdiPagadoDe(inv.uuid);
+  const pagado = pag.reduce((s, d) => s + num(d.impPagado), 0);
+  return { pag, pagado: r2(pagado), saldo: r2(num(inv.total) - pagado), parcialidad: pag.length + 1 };
+}
+function openComplemento(id) {
+  const inv = getRec('cfdi', id); if (!inv) return;
+  if (!fapiListo()) { toast('Primero captura tu llave de Facturapi', 'info'); openFapiConfig(); return; }
+  if (inv.tipo !== 'I' || inv.metodoPago !== 'PPD') { toast('Solo las facturas PPD llevan complemento de pago', 'error'); return; }
+  if (inv.estado === 'Cancelada') { toast('La factura está cancelada', 'error'); return; }
+  const D = repDatos(inv);
+  if (D.saldo <= 0.009) { toast('Esta factura ya está pagada por completo', 'info'); return; }
+  const cl = getRec('clientes', inv.clienteId);
+  const mismatch = !!inv.prueba !== (fapiModo() !== 'live');
+  const mon = inv.moneda && inv.moneda !== 'MXN' ? ' ' + inv.moneda : '';
+  openModal(`${modalHead('Registrar pago y emitir complemento', `${cfdiFolio(inv)} · ${cfdiContra(inv)}`)}
+    <div class="modal-body space-y-3">
+      ${mismatch ? `<div class="rounded-xl bg-red-50 text-red-800 text-sm p-3">${ic('alert-triangle')} Esta factura es ${inv.prueba ? 'de PRUEBA' : 'REAL'} y Facturapi está en modo ${fapiModo() === 'live' ? 'producción' : 'pruebas'}. Cambia el modo en el botón Facturapi para que coincidan.</div>` : ''}
+      ${inv.prueba ? `<div class="rounded-xl bg-sky-50 text-sky-900 text-sm p-3">${ic('flask-conical')} Complemento de prueba, sin validez fiscal.</div>` : ''}
+      <div class="rounded-xl bg-slate-50 p-3 text-sm grid grid-cols-2 gap-x-6">
+        <span>Total de la factura</span><b class="text-right">${money2(inv.total)}${mon}</b>
+        <span>Pagado antes (${D.pag.length} complemento${D.pag.length === 1 ? '' : 's'})</span><b class="text-right">${money2(D.pagado)}${mon}</b>
+        <span>Saldo pendiente</span><b class="text-right text-base">${money2(D.saldo)}${mon}</b>
+      </div>
+      <div class="grid sm:grid-cols-3 gap-3">
+        <label class="block"><span class="lbl">Fecha en que te pagaron</span><input type="date" class="inp" id="rp_fecha" value="${today()}" max="${today()}"></label>
+        <label class="block"><span class="lbl">Monto recibido</span><input type="number" step="0.01" min="0.01" max="${D.saldo}" class="inp" id="rp_monto" value="${D.saldo}"></label>
+        <label class="block"><span class="lbl">Forma de pago</span><select class="inp" id="rp_forma">${['03', '01', '02', '04', '28'].map(k => `<option value="${k}" ${k === '03' ? 'selected' : ''}>${k} · ${esc(FORMAS_PAGO[k])}</option>`).join('')}</select></label>
+      </div>
+      <p class="text-sm text-slate-600">Será la parcialidad <b>${D.parcialidad}</b>. El saldo que quedará pendiente se calcula solo.</p>
+      ${inv.proyectoId ? `<label class="flex items-center gap-2 text-sm"><input type="checkbox" id="rp_fin" class="w-4 h-4 accent-orange-500" ${inv.prueba ? '' : 'checked'}>Registrar también este cobro en Finanzas del proyecto</label>` : ''}
+      ${!cl || !cl.cpFiscal ? `<p class="text-[12px] text-amber-700">${ic('alert-triangle')} Al cliente le falta el C.P. fiscal; se tomará el de la factura si viene en el XML.</p>` : ''}
+      <p class="text-[12px] text-slate-500">Emite el complemento a más tardar el día 5 del mes siguiente al pago.</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="rp-timbrar" data-id="${inv.id}" ${mismatch ? 'disabled' : ''}>${ic('stamp')}Timbrar complemento</button></div>`, 'md');
+}
+async function repTimbrar(btn) {
+  const inv = getRec('cfdi', btn.dataset.id); if (!inv) return;
+  const D = repDatos(inv), v = id => (document.getElementById(id) || {}).value || '';
+  const fecha = v('rp_fecha'), monto = r2(v('rp_monto')), forma = v('rp_forma') || '03';
+  if (!isYMD(fecha) || fecha > today()) { toast('Revisa la fecha del pago', 'error'); return; }
+  if (!(monto > 0)) { toast('Captura el monto recibido', 'error'); return; }
+  if (monto - D.saldo > 0.009) { toast(`El monto no puede ser mayor al saldo (${money2(D.saldo)})`, 'error'); return; }
+  const cl = getRec('clientes', inv.clienteId) || {};
+  const zip = String(cl.cpFiscal || inv.cpReceptor || '').replace(/\D/g, '');
+  if (zip.length !== 5) { toast('Falta el C.P. fiscal del cliente. Complétalo con su constancia.', 'error', 6000); return; }
+  const k = monto / num(inv.total), base = r2(k * (num(inv.subtotal) - num(inv.descuento)));
+  const baseInv = num(inv.subtotal) - num(inv.descuento);
+  const tasa = (x, opciones) => { const t = baseInv > 0 ? x / baseInv : 0; return opciones.reduce((a, b) => Math.abs(b - t) < Math.abs(a - t) ? b : a, opciones[0]); };
+  const taxes = [];
+  if (num(inv.ivaTras) > 0) taxes.push({ base, type: 'IVA', rate: tasa(num(inv.ivaTras), [0.16, 0.08]) });
+  if (num(inv.isrRet) > 0) taxes.push({ base, type: 'ISR', rate: tasa(num(inv.isrRet), [0.0125, 0.1]), withholding: true });
+  if (num(inv.ivaRet) > 0) taxes.push({ base, type: 'IVA', rate: tasa(num(inv.ivaRet), [0.106667, 0.04, 0.106666]), withholding: true });
+  const body = {
+    type: 'P',
+    customer: { legal_name: String(cl.razonSocial || inv.receptorNombre || '').toUpperCase().trim(), tax_id: rfcN(inv.receptorRfc || cl.rfc), tax_system: String(inv.regimenReceptor || cl.regimenFiscal || ''), ...(cl.email ? { email: cl.email } : {}), address: { zip } },
+    complements: [{ type: 'pago', data: [{ payment_form: forma, date: `${fecha}T12:00:00`, related_documents: [{ uuid: inv.uuid, amount: monto, installment: D.parcialidad, last_balance: D.saldo, taxes }] }] }],
+    ...(fapiCfg().serie ? { series: fapiCfg().serie } : {})
+  };
+  if (!body.customer.tax_system) { toast('Falta el régimen fiscal del cliente', 'error'); return; }
+  if (!confirm(`${inv.prueba ? '¿Timbrar complemento de PRUEBA?' : '¿Timbrar complemento de pago REAL ante el SAT?'}\n\n${cfdiFolio(inv)} · parcialidad ${D.parcialidad}\nPago: ${money2(monto)} el ${fmtDate(fecha)}\nSaldo que queda: ${money2(D.saldo - monto)}`)) return;
+  const conFin = !!(document.getElementById('rp_fin') || {}).checked;
+  btn.disabled = true; btn.innerHTML = 'Timbrando…';
+  try {
+    const res = await fapi('/invoices', { method: 'POST', body });
+    let rec = null;
+    try { rec = cfdiParse(await fapi(`/invoices/${res.id}/xml`, { as: 'text' }), `REP-${res.folio_number || res.id}.xml`); } catch (e) { console.warn('xml', e); }
+    rec = { ...(rec || { uuid: rfcN(res.uuid), tipo: 'P', fecha: today(), emisorRfc: rfcN(fiscal().rfc), receptorRfc: body.customer.tax_id, receptorNombre: body.customer.legal_name, moneda: 'XXX', total: 0, subtotal: 0, conceptos: [], pagos: [{ fecha, uuidDoc: inv.uuid, impPagado: monto, monedaDR: inv.moneda || 'MXN', eq: 1, tcP: 1, parcialidad: String(D.parcialidad), saldoInsoluto: r2(D.saldo - monto) }] }),
+      estado: 'Vigente', clienteId: inv.clienteId || '', proyectoId: inv.proyectoId || '', fapiId: res.id, fapiModo: fapiModo(), prueba: !!inv.prueba, nota: '' };
+    upsert('cfdi', rec);
+    if (conFin && inv.proyectoId) upsert('movimientos', { tipo: 'ingreso', monto, fecha, proyectoId: inv.proyectoId, categoria: 'Pago de proyecto', metodo: ({'03':'Transferencia','01':'Efectivo','02':'Cheque','04':'Tarjeta','28':'Tarjeta'})[forma] || 'Otro', adjuntos: [], concepto: `Pago de factura ${cfdiFolio(inv)} · parcialidad ${D.parcialidad}` }, { silent: true });
+    if (inv.proyectoId) { const p = getRec('proyectos', inv.proyectoId); if (p) upsert('proyectos', { id: p.id, bitacora: [{ texto: `Complemento de pago de ${cfdiFolio(inv)}: ${money2(monto)} (parcialidad ${D.parcialidad})${inv.prueba ? ' · PRUEBA' : ''}`, at: Date.now(), device: deviceLabel() }, ...(p.bitacora || [])] }, { silent: true }); }
+    commit(); closeModal();
+    toast(inv.prueba ? 'Complemento de prueba timbrado' : 'Complemento de pago timbrado ante el SAT', 'ok', 4500);
+    render(); openCfdi(inv.id);
+  } catch (e) {
+    toast(e.message, 'error', 9000);
+    btn.disabled = false; btn.innerHTML = `${ic('stamp')}Timbrar complemento`; try { lucide.createIcons(); } catch (x) {}
+  }
+}
+Object.assign(H, { 'rp-new': el => openComplemento(el.dataset.id), 'rp-timbrar': el => repTimbrar(el) });
+
+
+function openRepPicker() {
+  const ppd = list('cfdi').filter(r => r.tipo === 'I' && r.metodoPago === 'PPD' && r.estado !== 'Cancelada' && cfdiDir(r) === 'emitida').map(r => ({ r, ...repDatos(r) })).filter(x => x.saldo > 0.009)
+    .sort((a, b) => String(b.r.fecha).localeCompare(String(a.r.fecha)));
+  openModal(`${modalHead('Complemento de pago', 'Elige la factura PPD que te pagaron')}
+    <div class="modal-body space-y-2">${ppd.length ? ppd.map(x => `<button class="w-full text-left rounded-xl border border-slate-200 p-3 hover:bg-slate-50 flex flex-wrap items-center gap-2" data-act="rp-new" data-id="${x.r.id}">
+        <div class="flex-1 min-w-[180px]"><div class="font-semibold">${esc(cfdiFolio(x.r))} · ${esc(cfdiContra(x.r))}${x.r.prueba ? ' <span class="text-sky-700 text-[11px] font-semibold">PRUEBA</span>' : ''}</div><div class="text-[12px] text-slate-500">${fmtDate(x.r.fecha)} · total ${money2(x.r.total)} · ${x.pag.length} pago(s) previos</div></div>
+        <div class="text-right"><div class="text-[11px] text-slate-500">Saldo</div><b>${money2(x.saldo)}</b></div></button>`).join('')
+      : `<p class="text-sm text-slate-500">No tienes facturas PPD con saldo pendiente. El complemento solo se emite para facturas con método de pago PPD (en parcialidades o diferido). Si la factura no la timbraste aquí, sube su XML en Contabilidad para que aparezca.</p>`}</div>
+    <div class="modal-foot"><button class="btn" data-act="modal-close">Cerrar</button></div>`, 'md');
+}
+Object.assign(H, { 'rp-picker': () => openRepPicker() });
 
 </script>
 </body>
