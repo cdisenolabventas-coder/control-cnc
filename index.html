@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.12.3';
+const APP_VERSION = '1.13.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -3589,7 +3589,7 @@ function tiendaPedidos() {
       ${kpiCard('Por cobrar', money(act.reduce((s, p) => s + Math.max(0, pedTotal(p) - pedPagado(p)), 0)), 'Saldo de pedidos activos', 'wallet', '#b45309')}
       ${kpiCard('Entregados (mes)', list('pedidos').filter(p => p.estado === 'Entregado' && (p.entregadoEn || '').startsWith(today().slice(0, 7))).length, '', 'circle-check', '#15803d')}
     </div>
-    <div class="flex flex-wrap gap-2 items-center">${searchBox('pedidos', 'Buscar folio, nombre o teléfono…')}${selectFilter('ped', 'Estado', PEDIDO_ESTADOS)}<button class="btn btn-primary" data-act="web-paste">${ic('clipboard-paste')}Pegar pedido de WhatsApp</button><button class="btn" data-act="ped-new">${ic('plus')}Pedido manual</button></div>
+    <div class="flex flex-wrap gap-2 items-center">${searchBox('pedidos', 'Buscar folio, nombre o teléfono…')}${selectFilter('ped', 'Estado', PEDIDO_ESTADOS)}<button class="btn btn-primary" data-act="web-paste">${ic('clipboard-paste')}Pegar pedido de WhatsApp</button><button class="btn" data-act="ped-new">${ic('plus')}Pedido manual</button><button class="btn" data-act="ag-config">${ic('bot')}Agente de WhatsApp · ${esc(Agente.texto())}</button></div>
     <div class="card !p-0 overflow-hidden">${ps.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Pedido</th><th class="hidden md:table-cell">Fecha</th><th class="text-right">Total</th><th class="text-right hidden sm:table-cell">Pagado</th><th>Estado</th></tr></thead><tbody>${ps.map(p => `<tr class="row-link" data-act="ped-open" data-id="${p.id}"><td><div class="font-semibold">${esc(p.folio)} · ${esc(p.nombre || clientShort(p))}</div><div class="text-[11px] text-slate-500">${esc(p.canal || '')} · ${(p.items || []).length} partida(s)${p.entrega ? ' · ' + esc(p.entrega) : ''}</div></td><td class="hidden md:table-cell text-sm">${fmtDateShort(p.fecha)}</td><td class="text-right font-semibold">${money2(pedTotal(p))}</td><td class="text-right hidden sm:table-cell text-sm">${money2(pedPagado(p))}</td><td>${badge(p.estado, PED_COLOR[p.estado])}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Aún no hay pedidos. Cuando un cliente compre en la web, te llega un WhatsApp: cópialo y pulsa "Pegar pedido de WhatsApp".')}</div>`;
 }
 function openPedido(id) {
@@ -6119,6 +6119,134 @@ function openRepPicker() {
 }
 Object.assign(H, { 'rp-picker': () => openRepPicker() });
 
+/* =====================================================================
+   PEDIDOS DEL AGENTE DE WHATSAPP (v1.13.0) · entran solos a "Pedidos web y WhatsApp"
+   La app solo lee: el servidor nunca recibe datos de aquí. La llave la captura el
+   usuario; vive en sus equipos y en su Drive (nunca en el código publicado).
+   ===================================================================== */
+const Agente = (() => {
+  const URL_PEDIDOS = 'https://negocio-production-4384d893.up.railway.app/app/pedidos';
+  const CADA_MS = 60000;
+  let estado = '', ultima = 0, ocupado = false;
+  const llave = () => (db.settings.agente || {}).llave || '';
+  const texto = () => !llave() ? 'conectar' : estado === 'error' ? 'sin conexión' : ultima ? 'conectado' : 'conectando…';
+  const tel10 = t => String(t || '').replace(/\D/g, '').slice(-10);
+  const ms = iso => Date.parse(iso) || 0;
+
+  async function pedir(k) {
+    let r;
+    try { r = await fetch(URL_PEDIDOS, { method:'POST', headers:{ Authorization:'Bearer ' + k }, signal: AbortSignal.timeout(20000) }); }
+    catch (e) { throw new Error('No hay conexión con el servidor de pedidos. Revisa tu internet.'); }
+    if (r.status === 401) throw new Error('La llave no es correcta. Cópiala completa y pégala otra vez.');
+    if (!r.ok) throw new Error('El servidor de pedidos respondió ' + r.status);
+    const j = await r.json();
+    if (!Array.isArray(j.pedidos)) throw new Error('El servidor de pedidos respondió algo inesperado');
+    return j.pedidos;
+  }
+  /* Campos que vienen del agente. Con ellos se sabe si ya editaste el pedido aquí. */
+  function campos(o) {
+    const cat = list('catalogo');
+    const items = o.items.map(it => {
+      const a = cat.find(x => it.sku && x.sku && x.sku.toLowerCase() === it.sku.toLowerCase()) || cat.find(x => String(x.nombre || '').toLowerCase() === it.nombre.toLowerCase());
+      return { nombre: it.nombre, cant: num(it.cant), pu: num(it.pu), sku: it.sku || '', articuloId: a ? a.id : '' };
+    });
+    const falta = o.items.filter(i => i.porCotizar).map(i => i.nombre);
+    const usos = o.items.filter(i => i.uso).map(i => `${i.nombre}: ${i.uso}`);
+    const notas = [
+      falta.length ? 'FALTA PONER PRECIO: ' + falta.join(', ') : '',
+      o.mayoreo ? 'Aplica mayoreo: define el descuento.' : '',
+      o.fecha_requerida ? 'Lo necesita para: ' + fmtDate(o.fecha_requerida) : '',
+      o.factura ? 'Pide factura.' : '', o.pagado > 0 ? `Ya pagó ${money2(o.pagado)} (registrado en el panel del servidor; captúralo aquí).` : '',
+      usos.length ? 'Uso: ' + usos.join('; ') : '', o.notas || ''
+    ].filter(Boolean).join('\n');
+    return { nombre: o.cliente, telefono: o.telefono || '', entrega: o.entrega || '', direccion: o.ciudad || '', notas, items };
+  }
+  /* La huella no incluye articuloId: ligar el catálogo no cuenta como edición tuya. */
+  const huella = p => JSON.stringify([p.nombre || '', p.telefono || '', p.entrega || '', p.direccion || '', p.notas || '', (p.items || []).map(i => [i.nombre, num(i.cant), num(i.pu)])]);
+  function cliente(o) {
+    const d = tel10(o.telefono); if (d.length < 10) return '';
+    const c = list('clientes').find(x => tel10(x.telefono) === d); if (c) return c.id;
+    /* id fijo por teléfono: dos equipos no crean dos clientes */
+    const id = 'agente-cli-' + d, t = ms(o.creado), arr = db.collections.clientes, i = arr.findIndex(x => x.id === id);
+    const rec = { id, nombre: o.cliente, telefono: o.telefono, etapa:'Prospecto', origen:'WhatsApp', createdAt:t, updatedAt:t };
+    if (i >= 0) arr[i] = { ...rec, updatedAt: Math.max(t, (arr[i].updatedAt || 0) + 1) }; else arr.push(rec);
+    return id;
+  }
+  /* Devuelve los pedidos nuevos y los que el cliente cambió. */
+  function integrar(pedidos) {
+    const nuevos = [], cambiados = [];
+    /* Los cambios solo se aplican con Drive al día, para no pisar lo editado en otro equipo. */
+    const alDia = !cfg.clientId || (Sync.hasToken() && !Sync.state.dirty && Date.now() - (Sync.state.lastSync || 0) < 120000);
+    const arr = db.collections.pedidos;
+    for (const o of pedidos) {
+      const id = 'agente-' + o.folio, act = ms(o.actualizado), i = arr.findIndex(r => r.id === id);
+      if (i < 0) {
+        const c = campos(o);
+        /* updatedAt es la hora del agente, no la de ahora: si otro equipo ya lo editó, su versión gana al sincronizar. */
+        arr.push({ ...c, id, folio: o.folio, fecha: ymd(new Date(ms(o.creado))), canal:'WhatsApp', estado:'Nuevo', clienteId: cliente(o), agenteAct: act, agenteHuella: huella(c),
+          bitacora:[{ texto:'Recibido del agente de WhatsApp', at: ms(o.creado), device:'Agente' }], createdAt: ms(o.creado), updatedAt: act });
+        nuevos.push(o); continue;
+      }
+      const p = arr[i];
+      if (p.deleted || !(act > num(p.agenteAct)) || !alDia) continue;
+      const c = campos(o), h = huella(c);
+      if (h === p.agenteHuella) { arr[i] = { ...p, agenteAct: act, updatedAt: (p.updatedAt || 0) + 1 }; continue; }
+      const tuyo = p.estado !== 'Nuevo' || huella(p) !== p.agenteHuella;
+      const log = { texto: tuyo ? 'El cliente cambió su pedido (ver notas)' : 'El cliente cambió su pedido', at: act, device:'Agente' };
+      const base = { ...p, agenteAct: act, agenteHuella: h, bitacora:[...(p.bitacora || []), log], updatedAt: Math.max(Date.now(), (p.updatedAt || 0) + 1) };
+      arr[i] = tuyo
+        ? { ...base, notas: [p.notas, `EL CLIENTE CAMBIÓ SU PEDIDO el ${fmtDateTime(act)}. Ahora pide:`, ...c.items.map(x => `• ${x.cant} × ${x.nombre}`), c.notas].filter(Boolean).join('\n') }
+        : { ...base, ...c };
+      cambiados.push(o);
+    }
+    return { nuevos, cambiados };
+  }
+  function avisar(titulo, cuerpo, folio) {
+    toast(`${titulo} · ${cuerpo}`, 'ok', 9000);
+    try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo, tag:'agente-' + folio }); n.onclick = () => { window.focus(); ui.tiendaTab = 'pedidos'; location.hash = '#/tienda'; }; } } catch (e) { /* sin avisos del sistema */ }
+  }
+  async function revisar() {
+    if (!llave() || ocupado || !navigator.onLine) return;
+    ocupado = true; const antes = texto();
+    try {
+      const { nuevos, cambiados } = integrar(await pedir(llave()));
+      estado = 'ok'; ultima = Date.now();
+      if (nuevos.length || cambiados.length) commit(true);
+      if (nuevos.length === 1) avisar('Pedido nuevo por WhatsApp', `${nuevos[0].folio} · ${nuevos[0].cliente}`, nuevos[0].folio);
+      else if (nuevos.length) avisar('Pedidos nuevos por WhatsApp', `${nuevos.length} pedidos`, 'varios');
+      cambiados.forEach(o => avisar('Un cliente cambió su pedido', `${o.folio} · ${o.cliente}`, o.folio));
+      if (nuevos.length || cambiados.length || antes !== texto()) render();
+    } catch (e) { estado = 'error'; console.warn('Agente de WhatsApp:', e.message); if (antes !== texto() && ui.route === 'tienda') render(); }
+    finally { ocupado = false; }
+  }
+  function abrir() {
+    formCtx = null; const perm = 'Notification' in window ? Notification.permission : 'no';
+    openModal(`${modalHead('Agente de WhatsApp', 'Sus pedidos entran solos a esta lista')}
+    <div class="modal-body space-y-3">
+      <div class="rounded-xl bg-slate-50 p-3 text-sm"><b>Estado:</b> ${esc(llave() ? texto() : 'sin conectar')}${ultima ? ' · última revisión ' + esc(fmtDateTime(ultima)) : ''}. Mientras la app esté abierta se revisa cada minuto.</div>
+      <label class="block" for="ag_llave"><span class="lbl">Llave de lectura ${llave() ? '(ya guardada)' : ''}</span><input class="inp font-mono" id="ag_llave" type="password" autocomplete="off" spellcheck="false" placeholder="${llave() ? 'Pega aquí para cambiarla' : 'Pega aquí tu llave'}"></label>
+      <p class="text-[12px] text-slate-500">Se guarda en tus equipos y en tu Drive, nunca en GitHub. Con ella solo se pueden leer pedidos. Los precios llegan con IVA incluido.</p>
+      ${perm === 'default' ? `<button class="btn btn-sm" data-act="ag-avisos">${ic('bell')}Activar avisos en este equipo</button>` : ''}
+    </div>
+    <div class="modal-foot">${llave() ? `<button class="btn btn-ghost text-red-600 mr-auto" data-act="ag-quitar">${ic('unplug')}Desconectar</button>` : ''}<button class="btn" data-act="modal-close">Cerrar</button><button class="btn btn-primary" data-act="ag-guardar">${ic('plug')}Guardar y conectar</button></div>`, 'md');
+  }
+  async function guardar(btn) {
+    const k = ($('#ag_llave').value || '').trim() || llave();
+    if (!k) { toast('Pega la llave de lectura', 'error'); return; }
+    if (/[^\x21-\x7e]/.test(k)) { toast('La llave tiene espacios o caracteres raros. Cópiala otra vez.', 'error', 5000); return; }
+    btn.disabled = true;
+    try { await pedir(k); } catch (e) { btn.disabled = false; toast(e.message, 'error', 6000); return; }
+    updateSettings({ agente: { llave: k } }); closeModal(); toast('Agente de WhatsApp conectado', 'ok'); await revisar();
+  }
+  function quitar() { if (!confirm('¿Desconectar el agente? Los pedidos que ya entraron se quedan.')) return; updateSettings({ agente: {} }); estado = ''; ultima = 0; closeModal(); render(); }
+  setTimeout(revisar, 4000); setInterval(revisar, CADA_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - ultima > 15000) revisar(); });
+  return { texto, revisar, abrir, guardar, quitar, integrar };
+})();
+Object.assign(H, {
+  'ag-config': () => Agente.abrir(), 'ag-guardar': el => Agente.guardar(el), 'ag-quitar': () => Agente.quitar(),
+  'ag-avisos': async () => { try { await Notification.requestPermission(); } catch (e) { /* no disponible */ } Agente.abrir(); }
+});
 </script>
 </body>
 </html>
