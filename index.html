@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -3251,6 +3251,8 @@ const PED_COLOR = { Nuevo:'#d97706', Confirmado:'#2563eb', 'En producción':'#ea
 const VENDIBLE = i => (num(i.precioPublico || i.precio) > 0 || (i.variantes || []).length) && i.tipo !== 'Material';
 const parseVariantes = txt => String(txt || '').split('\n').map(l => { const m = l.split('|'); return m.length >= 2 ? { n: m[0].trim(), p: num(m[1]) } : null; }).filter(v => v && v.n);
 const variantesTxt = vs => (vs || []).map(v => `${v.n} | ${v.p}`).join('\n');
+/* v1.14.0: artículos marcados "más IVA" guardan el precio de lista; el cliente ve y paga con IVA. */
+const conIvaArt = (i, p) => i.masIVA ? Math.round(num(p) * (100 + num(db.settings.iva))) / 100 : num(p);
 const precioBase = i => (i.variantes || []).length ? Math.min(...i.variantes.map(v => num(v.p))) : num(i.precioPublico || i.precio);
 const fotoSrc = u => /^https?:|^data:/.test(u || '') ? u : (webCfg().dominio.replace(/\/$/, '') + '/' + String(u || '').replace(/^\//, ''));
 
@@ -3373,7 +3375,7 @@ PAGES.pos = () => {
       <div><div class="flex flex-wrap gap-2">${['', ...cols].map(c => `<button class="btn btn-sm ${(ui.posCol || '') === c ? 'btn-dark' : ''}" data-act="pos-col" data-v="${esc(c)}">${esc(c || 'Todo')}</button>`).join('')}</div></div>
       <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">${vis.map(p => { const s = stockOf(p.id, sm); const foto = (p.fotos || [])[0]; return `<button class="card !p-2 text-left hover:border-brand-300" data-act="pos-add" data-id="${p.id}">
         ${foto ? `<img src="${esc(fotoSrc(foto.url))}" alt="" class="w-full aspect-square object-cover rounded-lg mb-2 bg-slate-100" loading="lazy">` : `<div class="w-full aspect-square rounded-lg mb-2 bg-slate-100 grid place-items-center text-slate-300">${ic('package', 'w-8 h-8')}</div>`}
-        <div class="text-[13px] font-semibold leading-tight line-clamp-2">${esc(p.nombre)}</div><div class="flex justify-between items-center mt-1"><b class="text-brand-700">${(p.variantes || []).length ? 'desde ' : ''}${money2(precioBase(p))}</b><span class="text-[11px] ${!p.sobrePedido && s <= 0 ? 'text-red-600' : 'text-slate-500'}">${p.sobrePedido ? 'pedido' : s + ' disp.'}</span></div></button>`; }).join('') || `<div class="col-span-full">${emptyState('No hay productos con precio. En Catálogo da de alta productos con precio de venta.')}</div>`}</div>
+        <div class="text-[13px] font-semibold leading-tight line-clamp-2">${esc(p.nombre)}</div><div class="flex justify-between items-center mt-1"><b class="text-brand-700">${(p.variantes || []).length ? 'desde ' : ''}${money2(conIvaArt(p, precioBase(p)))}</b><span class="text-[11px] ${!p.sobrePedido && s <= 0 ? 'text-red-600' : 'text-slate-500'}">${p.sobrePedido ? 'pedido' : s + ' disp.'}</span></div></button>`; }).join('') || `<div class="col-span-full">${emptyState('No hay productos con precio. En Catálogo da de alta productos con precio de venta.')}</div>`}</div>
     </div>
     <div class="lg:col-span-2 space-y-3">
       <div class="card lg:sticky lg:top-2">
@@ -3404,11 +3406,11 @@ function posAdd(id, vi) {
   const vs = p.variantes || [];
   if (vs.length && vi == null) {
     formCtx = null;
-    openModal(`${modalHead(p.nombre, 'Elige la presentación')}<div class="modal-body grid sm:grid-cols-2 gap-2">${vs.map((v, n) => `<button class="card !p-3 text-left hover:border-brand-300" data-act="pos-add-var" data-id="${id}" data-n="${n}"><div class="font-semibold text-sm">${esc(v.n)}</div><b class="text-brand-700">${money2(v.p)}</b></button>`).join('')}</div>`, 'md');
+    openModal(`${modalHead(p.nombre, 'Elige la presentación')}<div class="modal-body grid sm:grid-cols-2 gap-2">${vs.map((v, n) => `<button class="card !p-3 text-left hover:border-brand-300" data-act="pos-add-var" data-id="${id}" data-n="${n}"><div class="font-semibold text-sm">${esc(v.n)}</div><b class="text-brand-700">${money2(conIvaArt(p, v.p))}</b></button>`).join('')}</div>`, 'md');
     return;
   }
   const nombre = vs.length ? `${p.nombre} (${vs[vi].n})` : p.nombre;
-  const pu = vs.length ? num(vs[vi].p) : num(p.precioPublico || p.precio);
+  const pu = conIvaArt(p, vs.length ? vs[vi].p : p.precioPublico || p.precio);
   const ex = ui.cart.find(x => x.articuloId === id && x.nombre === nombre);
   if (ex) ex.cant = num(ex.cant) + 1; else ui.cart.push({ articuloId:id, nombre, sku:p.sku || '', pu, cant:1 });
   if (vs.length) closeModal();
@@ -3695,7 +3697,7 @@ function buildPublic() {
     empresa: { nombre: D.empresa, whatsapp: WA_NUM(), telefono: D.tel, web: D.web, instagram: D.ig, email: D.email, direccion: D.dir, lema: D.lema },
     pagina: { heroTitulo: W.heroTitulo, heroTexto: W.heroTexto, servicios: W.servicios, tiendaAviso: W.tiendaAviso, entregaOpciones: W.entregaOpciones },
     colecciones: [...new Set(prods.map(p => p.coleccion || p.tipo))],
-    productos: prods.map(p => ({ id: p.id, sku: p.sku || '', nombre: p.nombre, coleccion: p.coleccion || p.tipo, descripcion: p.descripcion || '', precio: precioBase(p), variantes: (p.variantes || []).map(v => ({ nombre: v.n, precio: num(v.p) })), precioTexto: p.precioTexto || '', unidad: p.unidad || 'pieza', personalizable: p.personalizable || '', digital: !!p.digital,
+    productos: prods.map(p => ({ id: p.id, sku: p.sku || '', nombre: p.nombre, coleccion: p.coleccion || p.tipo, descripcion: p.descripcion || '', precio: conIvaArt(p, precioBase(p)), variantes: (p.variantes || []).map(v => ({ nombre: v.n, precio: conIvaArt(p, v.p) })), precioTexto: p.precioTexto || '', unidad: p.unidad || 'pieza', personalizable: p.personalizable || '', digital: !!p.digital,
       fotos: (p.fotos || []).map(f => f.url).filter(Boolean), sobrePedido: !!p.sobrePedido, entregaDias: num(p.entregaDias) || null,
       disponible: p.sobrePedido ? null : Math.max(0, stockOf(p.id, sm) - (rm[p.id] || 0)), destacado: !!p.destacado, medidas: p.medidas || '', material: p.material || '' })),
     citas: { tipos: W.citaTipos, horario: W.horario, anticipacionHoras: W.anticipacionHoras, diasMax: W.diasMax, ocupados }
@@ -3755,7 +3757,8 @@ function openCatForm(id) {
       { k:'nombre', label:'Nombre', req:true, full:true, ph:'Ej. Tabla de servir parota 40 cm' },
       { k:'tipo', label:'Tipo', type:'select', options:CAT_TIPOS }, { k:'sku', label:'SKU / clave', ph:'Ej. MU-MESA-01' },
       { k:'unidad', label:'Unidad', datalist:['pieza', 'hoja', 'm²', 'm', 'kg', 'litro', 'hora', 'juego', 'rollo'] }, { k:'proveedor', label:'Proveedor' },
-      { k:'costo', label:'Costo unitario', type:'money' }, { k:'precio', label:'Precio de venta (mostrador, IVA incluido)', type:'money' },
+      { k:'costo', label:'Costo unitario', type:'money' }, { k:'precio', label:'Precio de venta (IVA incluido, salvo que marques "más IVA")', type:'money' },
+      { k:'masIVA', label:'', type:'checkbox', text:'Los precios de este artículo son más IVA (el mostrador y la web lo suman)' },
       { k:'minimo', label:'Existencia mínima (alerta)', type:'number', min:0 }, { k:'sobrePedido', label:'', type:'checkbox', text:'Se fabrica sobre pedido (no lleva existencias)' },
       { k:'notas', label:'Notas internas (espesor real, tiempo de máquina, proceso…)', type:'textarea' },
       { k:'publicar', label:'', type:'checkbox', text:'Publicar en la página web y tienda en línea' }, { k:'destacado', label:'', type:'checkbox', text:'Destacar en la página de inicio' },
