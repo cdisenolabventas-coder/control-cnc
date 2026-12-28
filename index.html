@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.14.1';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -1017,7 +1017,7 @@ PAGES.ventas = () => {
     <div class="flex flex-wrap gap-2 items-center">${searchBox('ventas', 'Buscar folio, concepto o cliente…')}${selectFilter('cot', 'Estado', COT_ESTADOS)}<button class="btn btn-primary" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button></div>
     <div class="card !p-0 overflow-hidden">${cs.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Folio</th><th>Concepto</th><th class="hidden sm:table-cell">Cliente</th><th>Estado</th><th class="text-right">Total</th><th></th></tr></thead><tbody>
       ${cs.map(c => `<tr class="row-link" data-act="edit-cotizacion" data-id="${c.id}"><td class="whitespace-nowrap"><div class="font-semibold">${esc(c.folio)}</div><div class="text-[11px] text-slate-500">${fmtDate(c.fecha)}</div></td><td class="max-w-[220px]"><div class="truncate">${esc(c.concepto)}</div><div class="sm:hidden text-[11px] text-slate-500 truncate">${esc(clientShort(c))}</div></td><td class="hidden sm:table-cell max-w-[180px] truncate">${esc(clientShort(c))}</td><td>${badge(c.estado, estadoColor(c.estado))}</td><td class="text-right font-semibold whitespace-nowrap">${cotMoneda(c) === 'MXN' ? money(cotTotals(c).total) : `${esc(cotMon(c)(cotTotals(c).total))}<div class="text-[11px] text-slate-500 font-normal">${money(cotTotals(c).total)}</div>`}</td>
-      <td class="text-right whitespace-nowrap">${bancoListo(bkKind(c.conIVA)) ? `<button class="btn btn-ghost btn-sm" data-act="ficha-cot" data-id="${c.id}" title="Ficha de pago (${BK[bkKind(c.conIVA)].titulo})">${ic('landmark')}</button>` : ''}<button class="btn btn-ghost btn-sm" data-act="cot-print" data-id="${c.id}" title="Imprimir / PDF">${ic('printer')}</button><button class="btn btn-ghost btn-sm" data-act="cot-wa" data-id="${c.id}" title="Enviar por WhatsApp">${ic('message-circle')}</button>${c.proyectoId ? `<button class="btn btn-ghost btn-sm" data-act="open-proyecto" data-id="${c.proyectoId}" title="Ver proyecto">${ic('folder-open')}</button>` : `<button class="btn btn-ghost btn-sm" data-act="ql-proj" data-id="${c.id}" title="Vincular a proyecto existente">${ic('link')}</button><button class="btn btn-ghost btn-sm" data-act="cot-convert" data-id="${c.id}" title="Convertir en proyecto nuevo">${ic('arrow-right-left')}</button>`}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Sin cotizaciones.', `<button class="btn btn-primary btn-sm" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button>`)}</div>
+      <td class="text-right whitespace-nowrap">${bancoListo(bkKind(c.conIVA)) ? `<button class="btn btn-ghost btn-sm" data-act="ficha-cot" data-id="${c.id}" title="Ficha de pago (${BK[bkKind(c.conIVA)].titulo})">${ic('landmark')}</button>` : ''}<button class="btn btn-ghost btn-sm" data-act="cot-print" data-id="${c.id}" title="Imprimir / PDF">${ic('printer')}</button><button class="btn btn-ghost btn-sm" data-act="cot-facturar" data-id="${c.id}" title="Facturar (CFDI)">${ic('file-badge')}</button><button class="btn btn-ghost btn-sm" data-act="cot-nota" data-id="${c.id}" title="Nota de venta / recibo">${ic('receipt')}</button><button class="btn btn-ghost btn-sm" data-act="cot-wa" data-id="${c.id}" title="Enviar por WhatsApp">${ic('message-circle')}</button>${c.proyectoId ? `<button class="btn btn-ghost btn-sm" data-act="open-proyecto" data-id="${c.proyectoId}" title="Ver proyecto">${ic('folder-open')}</button>` : `<button class="btn btn-ghost btn-sm" data-act="ql-proj" data-id="${c.id}" title="Vincular a proyecto existente">${ic('link')}</button><button class="btn btn-ghost btn-sm" data-act="cot-convert" data-id="${c.id}" title="Convertir en proyecto nuevo">${ic('arrow-right-left')}</button>`}</td></tr>`).join('')}</tbody></table></div>` : emptyState('Sin cotizaciones.', `<button class="btn btn-primary btn-sm" data-act="new-cotizacion">${ic('plus')}Nueva cotización</button>`)}</div>
   </div>`;
 };
 
@@ -1584,6 +1584,7 @@ function openCotForm(id, preset = {}) {
   const data = c ? { ...c } : { fecha: today(), vigencia: ymd(d), estado:'Borrador', proceso:'Carpintería', conIVA:true, entregaDias:10, condiciones:'Anticipo del 50% para iniciar producción y 50% contra entrega. Precios en MXN. Diseño final sujeto a aprobación del cliente.', ...preset };
   ui.cotEditing = c ? c.id : null; setTimeout(cotMonedaWire, 0);
   openForm({ title: c ? `Cotización ${c.folio}` : 'Nueva cotización', sub: c ? clientName(c) : 'Folio automático', fields: COT_FIELDS, data, size:'xl',
+    extra: c ? `<div class="mt-4 rounded-xl border border-slate-200 p-3"><div class="text-[12px] font-semibold text-slate-500 mb-2">Cerrar la venta</div><div class="flex flex-wrap gap-2"><button type="button" class="btn btn-sm" data-act="cot-print" data-id="${c.id}">${ic('printer')}PDF de cotización</button><button type="button" class="btn btn-sm" data-act="cot-facturar" data-id="${c.id}">${ic('file-badge')}Facturar</button><button type="button" class="btn btn-sm btn-primary" data-act="cot-nota" data-id="${c.id}">${ic('receipt')}${c.notaFolio ? 'Nota de venta ' + esc(c.notaFolio) : 'Generar nota de venta'}</button></div><div class="text-[11px] text-slate-500 mt-2">Si cambiaste partidas, guarda primero la cotización.</div></div>` : `<div class="mt-3 text-[12px] text-slate-500">Guarda la cotización para poder facturarla o generar su nota de venta.</div>`,
     onDelete: c ? () => { if (confirm('¿Eliminar esta cotización?')) { removeRec('cotizaciones', c.id); closeModal(); } } : null,
     onSave: v => {
       resolveClient(v);
@@ -1917,6 +1918,9 @@ const H = {
   'ql-unlink': el => { const p = getRec('proyectos', el.dataset.pid); if (!p || !confirm('¿Desvincular la cotización de este proyecto?')) return; linkProjectQuote(p.id, '', p.cotizacionId); render(); toast('Cotización desvinculada', 'ok'); openExpediente(p.id); },
   'cot-convert': el => { if (confirm('¿Convertir la cotización en proyecto aprobado?')) cotConvert(el.dataset.id); },
   'cot-print': el => cotPrint(el.dataset.id),
+  'cot-facturar': el => { const c = getRec('cotizaciones', el.dataset.id); if (!c) return; closeModal(); openFactura({ cotizacionId: c.id, clienteId: c.clienteId || '' }); },
+  'cot-nota': el => openNotaVenta(el.dataset.id),
+  'nv-print': () => nvGuardarEImprimir(),
   'cot-wa': el => cotWhatsApp(el.dataset.id),
 
   'new-compra': el => openCompraForm(null, el.dataset.pid ? { proyectoId: el.dataset.pid } : {}),
@@ -3151,6 +3155,67 @@ function brOpen(html) {
   w.document.write(html); w.document.close(); return w;
 }
 /* ---- Cotización ---- */
+/* ---- Nota de venta (recibo de venta desde cotización) ---- */
+function nvFolio() { const y = new Date().getFullYear(); const n = list('cotizaciones').filter(c => (c.notaFolio || '').startsWith(`NV-${y}-`)).map(c => parseInt(c.notaFolio.split('-')[2], 10) || 0); return `NV-${y}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(4, '0')}`; }
+function nvPagos(c) { return list('movimientos').filter(m => m.tipo === 'ingreso' && (m.cotizacionId === c.id || (c.proyectoId && m.proyectoId === c.proyectoId))).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))); }
+function openNotaVenta(id) {
+  const c = getRec('cotizaciones', id); if (!c) return;
+  if (!(c.partidas || []).length) { toast('La cotización no tiene partidas', 'error'); return; }
+  const t = cotTotals(c), pag = nvPagos(c), pagado = pag.reduce((s, m) => s + num(m.monto), 0), saldo = Math.max(0, r2(t.total - pagado));
+  ui.nvId = c.id;
+  openModal(`${modalHead('Nota de venta', `${c.folio || ''} · ${esc(clientName(c))}${c.notaFolio ? ' · ' + esc(c.notaFolio) : ''}`)}
+    <div class="modal-body space-y-3">
+      <div class="rounded-xl bg-slate-50 p-3 text-sm grid grid-cols-2 gap-x-6"><span>Total de la venta</span><b class="text-right">${money2(t.total)}</b><span>Pagos registrados (${pag.length})</span><b class="text-right">${money2(pagado)}</b><span>Saldo</span><b class="text-right ${saldo ? 'text-orange-600' : 'text-green-700'}">${money2(saldo)}</b></div>
+      <label class="flex items-center gap-2 text-sm"><input type="checkbox" id="nv_reg" class="w-4 h-4 accent-orange-500" ${saldo ? 'checked' : ''}>Registrar ahora un pago recibido (entra a Finanzas)</label>
+      <div class="grid sm:grid-cols-3 gap-3">
+        <label class="block"><span class="lbl">Monto recibido</span><input class="inp" id="nv_monto" type="number" min="0" step="0.01" value="${saldo || ''}"></label>
+        <label class="block"><span class="lbl">Método</span><select class="inp" id="nv_metodo">${METODOS.map(x => `<option>${x}</option>`).join('')}</select></label>
+        <label class="block"><span class="lbl">Fecha</span><input class="inp" id="nv_fecha" type="date" value="${today()}"></label>
+      </div>
+      <label class="block"><span class="lbl">Nota para el cliente (opcional)</span><input class="inp" id="nv_nota" value="${esc(c.notaTexto || '')}" placeholder="Ej. Entregado en taller, garantía de 30 días"></label>
+      <p class="text-[12px] text-slate-500">La nota de venta no es un comprobante fiscal. Si el cliente necesita factura, usa el botón Facturar.</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="nv-print">${ic('printer')}${c.notaFolio ? 'Reimprimir nota' : 'Generar nota de venta'}</button></div>`, 'md');
+}
+function nvGuardarEImprimir() {
+  const c = getRec('cotizaciones', ui.nvId); if (!c) return;
+  const g = k => (document.getElementById(k) || {}).value || '';
+  const reg = (document.getElementById('nv_reg') || {}).checked, monto = r2(num(g('nv_monto')));
+  if (reg && !(monto > 0)) { toast('Escribe el monto recibido o desmarca el registro de pago', 'error'); return; }
+  const t = cotTotals(c), pagadoAntes = nvPagos(c).reduce((s, m) => s + num(m.monto), 0);
+  const folio = c.notaFolio || nvFolio();
+  if (reg) {
+    const cat = c.proyectoId ? (pagadoAntes + monto >= t.total - 0.01 ? 'Liquidación' : pagadoAntes ? 'Pago de proyecto' : 'Anticipo') : 'Venta mostrador';
+    upsert('movimientos', { tipo: 'ingreso', fecha: g('nv_fecha') || today(), monto, categoria: cat, concepto: `${folio} · ${c.concepto || c.folio || 'Venta'}`, proyectoId: c.proyectoId || '', cotizacionId: c.id, clienteId: c.clienteId || '', metodo: g('nv_metodo') || 'Transferencia', adjuntos: [] }, { silent: true });
+  }
+  upsert('cotizaciones', { id: c.id, notaFolio: folio, notaFecha: c.notaFecha || today(), notaTexto: g('nv_nota'), estado: ['Borrador', 'Enviada'].includes(c.estado) ? 'Aceptada' : c.estado }, { silent: true });
+  commit(); closeModal(); render();
+  nvPrint(c.id);
+  toast(reg ? `Nota ${folio} generada y pago registrado` : `Nota ${folio} generada`, 'ok');
+}
+function nvPrint(id) {
+  const c = getRec('cotizaciones', id); if (!c) return;
+  const t = cotTotals(c); const fm = cotMon(c); const cl = getRec('clientes', c.clienteId); const D = brDatos();
+  const pag = nvPagos(c), pagado = pag.reduce((s, m) => s + num(m.monto), 0), saldo = Math.max(0, r2(t.total - pagado));
+  const body = `
+    <div class="panel grid2">
+      <div><div class="lbl">Cliente</div><div class="val">${esc(clientName(c))}</div>${cl && (cl.telefono || cl.email) ? `<div class="nota">${esc([cl.telefono, cl.email].filter(Boolean).join(' · '))}</div>` : ''}</div>
+      <div><div class="lbl">Referencia</div><div class="val">Cotización ${esc(c.folio || '')}</div><div class="nota">${esc(c.concepto || '')}</div></div>
+    </div>
+    <table class="t"><thead><tr><th style="width:8%">#</th><th>Descripción</th><th class="r">Cant.</th><th class="r">P. unitario</th><th class="r">Importe</th></tr></thead><tbody>
+    ${(c.partidas || []).map((it, i) => `<tr><td class="num">${String(i + 1).padStart(2, '0')}</td><td>${esc(it.desc)}</td><td class="r num">${num(it.cant)}</td><td class="r num">${fm(it.pu)}</td><td class="r num">${fm(num(it.cant) * num(it.pu))}</td></tr>`).join('')}
+    <tr class="sum"><td colspan="4" class="r">Subtotal</td><td class="r num">${fm(t.sub)}</td></tr>
+    ${c.conIVA !== false ? `<tr class="sum"><td colspan="4" class="r">IVA ${num(db.settings.iva)} %</td><td class="r num">${fm(t.iva)}</td></tr>` : ''}
+    <tr class="total"><td colspan="4" class="r"><b>Total</b></td><td class="r"><span class="tot-pill num"><span class="dot"></span>${fm(t.total)}</span></td></tr></tbody></table>
+    ${pag.length ? `<h2>Pagos recibidos</h2><table class="t"><thead><tr><th>Fecha</th><th>Concepto</th><th>Método</th><th class="r">Monto</th></tr></thead><tbody>${pag.map(m => `<tr><td class="num">${fmtDate(m.fecha)}</td><td>${esc(m.categoria || '')}${m.reciboFolio ? ' · ' + esc(m.reciboFolio) : ''}</td><td>${esc(m.metodo || '')}</td><td class="r num">${money2(m.monto)}</td></tr>`).join('')}
+    <tr class="sum"><td colspan="3" class="r">Total pagado</td><td class="r num">${money2(pagado)}</td></tr>
+    <tr class="total"><td colspan="3" class="r"><b>${saldo ? 'Saldo pendiente' : 'Pagado en su totalidad'}</b></td><td class="r num"><b>${money2(saldo)}</b></td></tr></tbody></table>` : `<div class="panel" style="margin-top:3mm"><div class="lbl">Pago</div><div class="nota">Sin pagos registrados · saldo ${money2(t.total)}</div></div>`}
+    ${c.notaTexto ? `<div class="nota" style="margin-top:3mm">${esc(c.notaTexto)}</div>` : ''}
+    <div class="nota" style="margin-top:2mm">Este documento no es un comprobante fiscal.</div>
+    <p class="frase">${esc(D.gracias)}</p>
+    <div class="firmas"><div>${brFirma('Entrega')}</div><div>Recibe · ${esc(clientName(c))}</div></div>`;
+  brOpen(brDoc({ title: `${c.notaFolio || 'Nota de venta'} · ${D.empresa}`, kicker: 'Nota de venta', h1: c.concepto ? String(c.concepto).slice(0, 70) : 'Nota de venta', folio: [c.notaFolio || 's/folio', `Fecha: ${fmtDate(c.notaFecha || today())}`], body, dot: false }));
+}
 function cotPrint(id) {
   const c = getRec('cotizaciones', id); if (!c) return;
   const t = cotTotals(c); const fm = cotMon(c), mon = cotMoneda(c); const cl = getRec('clientes', c.clienteId); const D = brDatos();
@@ -5859,13 +5924,14 @@ function fxTotales() {
 function openFactura(opts = {}) {
   if (!fapiListo()) { toast('Primero captura tu llave de Facturapi', 'info'); openFapiConfig(); return; }
   const p = opts.proyectoId ? getRec('proyectos', opts.proyectoId) : null;
-  const cot = p && p.cotizacionId ? getRec('cotizaciones', p.cotizacionId) : null;
+  const cot = opts.cotizacionId ? getRec('cotizaciones', opts.cotizacionId) : p && p.cotizacionId ? getRec('cotizaciones', p.cotizacionId) : null;
   const clienteId = opts.clienteId || (p && p.clienteId) || (cot && cot.clienteId) || '';
   const cl = getRec('clientes', clienteId);
   const rows = cot && (cot.partidas || []).length ? cot.partidas.map(it => ({ desc: it.desc || '', cant: num(it.cant) || 1, pu: r2(it.pu), clave: fapiCfg().claveDef || '', unidad: 'H87' }))
     : [{ desc: p ? p.nombre || '' : '', cant: p ? num(p.cantidad) || 1 : 1, pu: p ? r2(num(p.importe) / (num(p.cantidad) || 1)) : '', clave: fapiCfg().claveDef || '', unidad: 'H87' }];
   const resico = (fiscal().regimen || '626') === '626', pm = cl && rfcN(cl.rfc).length === 12;
-  fxCtx = { proyectoId: p ? p.id : '', rows, fx_cli: clienteId, fx_uso: (cl && cl.usoCFDI) || 'G03', fx_forma: '03', fx_metodo: 'PUE', iva: !(p && p.conIVA === false), retIsr: resico && pm, retIva: false };
+  const cotIva = cot ? cot.conIVA !== false : !(p && p.conIVA === false);
+  fxCtx = { proyectoId: p ? p.id : (cot && cot.proyectoId) || '', cotizacionId: cot ? cot.id : '', rows, fx_cli: clienteId, fx_uso: (cl && cl.usoCFDI) || 'G03', fx_forma: '03', fx_metodo: 'PUE', iva: cotIva, retIsr: resico && pm, retIva: false };
   fxRender();
 }
 function fxRender() {
@@ -5921,7 +5987,7 @@ async function fxTimbrar(btn) {
     let rec = null;
     try { const xml = await fapi(`/invoices/${inv.id}/xml`, { as: 'text' }); rec = cfdiParse(xml, `${inv.series || ''}${inv.folio_number || inv.id}.xml`); } catch (e) { console.warn('xml', e); }
     rec = { ...(rec || { uuid: rfcN(inv.uuid), tipo: 'I', fecha: today(), emisorRfc: rfcN(fiscal().rfc), receptorRfc: body.customer.tax_id, receptorNombre: body.customer.legal_name, total: num(inv.total), subtotal: fxTotales().sub, ivaTras: fxTotales().iva, isrRet: fxTotales().risr, ivaRet: fxTotales().riva, metodoPago: c.fx_metodo, moneda: 'MXN', conceptos: [], pagos: [] }),
-      estado: 'Vigente', clienteId: cl.id, proyectoId: c.proyectoId || '', fapiId: inv.id, fapiModo: fapiModo(), prueba: fapiModo() !== 'live', nota: '' };
+      estado: 'Vigente', clienteId: cl.id, proyectoId: c.proyectoId || '', cotizacionId: c.cotizacionId || '', fapiId: inv.id, fapiModo: fapiModo(), prueba: fapiModo() !== 'live', nota: '' };
     if (!rec.emisorRfc && fiscal().rfc) rec.emisorRfc = rfcN(fiscal().rfc);
     const id = upsert('cfdi', rec);
     const usadas = [...new Set([...rows.map(r => String(r.clave).trim()), ...(fapiCfg().clavesUsadas || [])])].slice(0, 12);
