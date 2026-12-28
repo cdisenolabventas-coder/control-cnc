@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.14.1';
+const APP_VERSION = '1.15.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -6210,7 +6210,7 @@ const Agente = (() => {
     if (!r.ok) throw new Error('El servidor de pedidos respondió ' + r.status);
     const j = await r.json();
     if (!Array.isArray(j.pedidos)) throw new Error('El servidor de pedidos respondió algo inesperado');
-    return j.pedidos;
+    return { pedidos: j.pedidos, citas: Array.isArray(j.citas) ? j.citas : [] };
   }
   /* Campos que vienen del agente. Con ellos se sabe si ya editaste el pedido aquí. */
   function campos(o) {
@@ -6270,31 +6270,61 @@ const Agente = (() => {
     }
     return { nuevos, cambiados };
   }
-  function avisar(titulo, cuerpo, folio) {
+  /* v1.15.0 · Citas que pide el cliente por WhatsApp: entran como "Solicitada" y tú las confirmas. */
+  const camposCita = o => ({ tipo: o.tipo, fecha: o.fecha, hora: o.hora, duracion: num(o.duracion) || 30, modalidad: o.modalidad, nombre: o.cliente, telefono: o.telefono || '', notas: o.motivo || '' });
+  const huellaCita = c => JSON.stringify([c.tipo || '', c.fecha || '', c.hora || '', num(c.duracion), c.modalidad || '', c.nombre || '', c.telefono || '', c.notas || '']);
+  function integrarCitas(citas) {
+    const nuevas = [], cambiadas = [], arr = db.collections.citas;
+    const alDia = !cfg.clientId || (Sync.hasToken() && !Sync.state.dirty && Date.now() - (Sync.state.lastSync || 0) < 120000);
+    for (const o of citas) {
+      const id = 'agente-' + o.folio, act = ms(o.actualizado), i = arr.findIndex(r => r.id === id), c = camposCita(o), h = huellaCita(c);
+      if (i < 0) {
+        if (o.cancelada) continue;
+        const empalme = citaBusy(c.fecha).some(([a, b]) => toMin(c.hora) < b && toMin(c.hora) + c.duracion > a);
+        arr.push({ ...c, id, folio: o.folio, estado:'Solicitada', origen:'Agente de WhatsApp', clienteId: cliente(o), agenteAct: act, agenteHuella: h, createdAt: ms(o.creado), updatedAt: act });
+        nuevas.push({ ...o, empalme }); continue;
+      }
+      const p = arr[i];
+      if (p.deleted || !(act > num(p.agenteAct)) || !alDia) continue;
+      const tuyo = p.estado !== 'Solicitada' || huellaCita(p) !== p.agenteHuella;
+      const base = { ...p, agenteAct: act, agenteHuella: h, updatedAt: Math.max(Date.now(), (p.updatedAt || 0) + 1) };
+      const nota = t => [p.notas, t].filter(Boolean).join('\n');
+      arr[i] = o.cancelada ? { ...base, estado:'Cancelada', notas: nota(`El cliente canceló por WhatsApp el ${fmtDateTime(act)}.`) }
+        : tuyo ? { ...base, estado:'Solicitada', notas: nota(`EL CLIENTE PIDE CAMBIAR LA CITA (${fmtDateTime(act)}): ${c.tipo}, ${fmtDate(c.fecha)} a las ${c.hora}, ${c.modalidad}. ${c.notas}`) }
+        : { ...base, ...c, estado:'Solicitada' };
+      cambiadas.push(o);
+    }
+    return { nuevas, cambiadas };
+  }
+  function avisar(titulo, cuerpo, folio, ruta = 'tienda') {
     toast(`${titulo} · ${cuerpo}`, 'ok', 9000);
-    try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo, tag:'agente-' + folio }); n.onclick = () => { window.focus(); ui.tiendaTab = 'pedidos'; location.hash = '#/tienda'; }; } } catch (e) { /* sin avisos del sistema */ }
+    try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo, tag:'agente-' + folio }); n.onclick = () => { window.focus(); if (ruta === 'tienda') ui.tiendaTab = 'pedidos'; location.hash = '#/' + ruta; }; } } catch (e) { /* sin avisos del sistema */ }
   }
   async function revisar() {
     if (!llave() || ocupado || !navigator.onLine) return;
     ocupado = true; const antes = texto();
     try {
-      const { nuevos, cambiados } = integrar(await pedir(llave()));
+      const datos = await pedir(llave());
+      const { nuevos, cambiados } = integrar(datos.pedidos), { nuevas, cambiadas } = integrarCitas(datos.citas);
+      const hubo = nuevos.length + cambiados.length + nuevas.length + cambiadas.length;
       estado = 'ok'; ultima = Date.now();
-      if (nuevos.length || cambiados.length) commit(true);
+      if (hubo) commit(true);
       if (nuevos.length === 1) avisar('Pedido nuevo por WhatsApp', `${nuevos[0].folio} · ${nuevos[0].cliente}`, nuevos[0].folio);
       else if (nuevos.length) avisar('Pedidos nuevos por WhatsApp', `${nuevos.length} pedidos`, 'varios');
       cambiados.forEach(o => avisar('Un cliente cambió su pedido', `${o.folio} · ${o.cliente}`, o.folio));
-      if (nuevos.length || cambiados.length || antes !== texto()) render();
+      nuevas.forEach(o => avisar('Cita por confirmar', `${o.cliente} · ${fmtDate(o.fecha)} ${o.hora}${o.empalme ? ' · SE EMPALMA con otra cita' : ''}`, o.folio, 'citas'));
+      cambiadas.forEach(o => avisar(o.cancelada ? 'Un cliente canceló su cita' : 'Un cliente cambió su cita', `${o.cliente} · ${fmtDate(o.fecha)} ${o.hora}`, o.folio, 'citas'));
+      if (hubo || antes !== texto()) render();
     } catch (e) { estado = 'error'; console.warn('Agente de WhatsApp:', e.message); if (antes !== texto() && ui.route === 'tienda') render(); }
     finally { ocupado = false; }
   }
   function abrir() {
     formCtx = null; const perm = 'Notification' in window ? Notification.permission : 'no';
-    openModal(`${modalHead('Agente de WhatsApp', 'Sus pedidos entran solos a esta lista')}
+    openModal(`${modalHead('Agente de WhatsApp', 'Sus pedidos y citas entran solos')}
     <div class="modal-body space-y-3">
       <div class="rounded-xl bg-slate-50 p-3 text-sm"><b>Estado:</b> ${esc(llave() ? texto() : 'sin conectar')}${ultima ? ' · última revisión ' + esc(fmtDateTime(ultima)) : ''}. Mientras la app esté abierta se revisa cada minuto.</div>
       <label class="block" for="ag_llave"><span class="lbl">Llave de lectura ${llave() ? '(ya guardada)' : ''}</span><input class="inp font-mono" id="ag_llave" type="password" autocomplete="off" spellcheck="false" placeholder="${llave() ? 'Pega aquí para cambiarla' : 'Pega aquí tu llave'}"></label>
-      <p class="text-[12px] text-slate-500">Se guarda en tus equipos y en tu Drive, nunca en GitHub. Con ella solo se pueden leer pedidos. Los precios llegan con IVA incluido.</p>
+      <p class="text-[12px] text-slate-500">Se guarda en tus equipos y en tu Drive, nunca en GitHub. Con ella solo se pueden leer pedidos y citas. Los precios llegan con IVA incluido.</p>
       ${perm === 'default' ? `<button class="btn btn-sm" data-act="ag-avisos">${ic('bell')}Activar avisos en este equipo</button>` : ''}
     </div>
     <div class="modal-foot">${llave() ? `<button class="btn btn-ghost text-red-600 mr-auto" data-act="ag-quitar">${ic('unplug')}Desconectar</button>` : ''}<button class="btn" data-act="modal-close">Cerrar</button><button class="btn btn-primary" data-act="ag-guardar">${ic('plug')}Guardar y conectar</button></div>`, 'md');
