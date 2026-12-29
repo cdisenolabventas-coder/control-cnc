@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.19.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -699,6 +699,7 @@ const NAV = [
   { id:'clientes', label:'Clientes / CRM', icon:'users', group:'Operación' },
   { id:'compras', label:'Compras', icon:'shopping-cart', group:'Operación' },
   { id:'finanzas', label:'Finanzas', icon:'wallet', group:'Operación' },
+  { id:'metas', label:'Metas y reporte', icon:'target', group:'Operación' },
   { id:'contabilidad', label:'Contabilidad y facturas', icon:'calculator', group:'Operación' },
   { id:'agenda', label:'Agenda', icon:'calendar-days', group:'Operación' },
   { id:'correo', label:'Bandeja de correo', icon:'mail', group:'Comercial' },
@@ -913,6 +914,7 @@ PAGES.resumen = () => {
       <div class="flex gap-2 flex-wrap"><button class="btn" data-act="new-cotizacion">${ic('file-plus')}Cotización</button><button class="btn btn-primary" data-act="new-proyecto">${ic('plus')}Nuevo proyecto</button></div>
     </div>
     ${comResumen()}
+    ${list('movimientos').length || metaDe(today().slice(0, 7)) ? metaResumen() : ''}
     ${empty ? `<div class="card">${emptyState('Aún no hay datos en este dispositivo. Si ya usas la app en otro equipo, conecta Google Drive y se descargará todo automáticamente.', `<button class="btn" data-act="seed">${ic('database')}Cargar los 6 proyectos del sistema anterior</button>`)}</div>` : ''}
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       ${kpiCard('Proyectos activos', k.activos, 'Cotización a entrega', 'folder-kanban', '#2563eb')}
@@ -6672,6 +6674,85 @@ Object.assign(H, {
   'resp-ver': () => Respaldo.ver(), 'resp-abrir': el => Respaldo.abrir(el.dataset.id, el.dataset.n)
 });
 setTimeout(() => Respaldo.hacer(), 20000); setInterval(() => Respaldo.hacer(), 60000);
+
+/* =====================================================================
+   METAS Y REPORTE MENSUAL (v1.19.0) · la meta es de lo COBRADO (con IVA), igual que Finanzas.
+   settings.metas = { 'AAAA-MM': monto }: cada meta vale desde ese mes hasta que haya otra.
+   ===================================================================== */
+const mesMas = (ym, n) => { const [y, m] = ym.split('-').map(Number), d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const metaDe = ym => { const M = db.settings.metas || {}, k = Object.keys(M).filter(x => x <= ym).sort().pop(); return k ? num(M[k]) : 0; };
+const GASTOS_FIJOS = ['Renta', 'Mano de obra', 'Servicios'];
+function mesDatos(ym, hasta = '9999') {
+  const en = f => String(f || '').startsWith(ym) && String(f) <= hasta, dia = t => t ? ymd(new Date(t)) : '';
+  const mv = list('movimientos').filter(m => en(m.fecha)), ing = mv.filter(m => m.tipo === 'ingreso'), egr = mv.filter(m => m.tipo === 'egreso');
+  const suma = a => r2(a.reduce((s, m) => s + num(m.monto), 0));
+  const agrupa = (a, f) => Object.entries(a.reduce((o, m) => { const k = f(m); o[k] = r2((o[k] || 0) + num(m.monto)); return o; }, {})).sort((x, y) => y[1] - x[1]);
+  const quien = m => { for (const r of [m, getRec('proyectos', m.proyectoId), getRec('cotizaciones', m.cotizacionId), getRec('ventasPos', m.ventaId)]) if (r && (getRec('clientes', r.clienteId) || r.clienteNombre)) return clientShort(r); const p = getRec('pedidos', m.pedidoId); return (p && p.nombre) || (m.ventaId ? 'Mostrador' : 'Sin cliente'); };
+  const pr = list('proyectos').filter(p => !['Cancelado', 'Cotización'].includes(p.etapa) && en(dia(p.createdAt)));
+  const co = list('cotizaciones').filter(c => en(c.fecha || dia(c.createdAt)) && c.estado !== 'Borrador'), ac = co.filter(c => c.estado === 'Aceptada');
+  return { ym, cobrado: suma(ing), gastos: suma(egr), clientes: agrupa(ing, quien), categorias: agrupa(egr, m => m.categoria || 'Otro egreso'),
+    trabajos: pr.length, vendido: r2(pr.reduce((s, p) => s + projTotal(p), 0)), cotizaciones: co.length, aceptadas: ac.length, cierre: co.length ? Math.round(ac.length / co.length * 100) : null,
+    nuevos: list('clientes').filter(c => en(dia(c.createdAt))).length, faltan: GASTOS_FIJOS.filter(k => !egr.some(m => m.categoria === k)) };
+}
+function metaAvance(ym) {
+  const hoy = today(), D = mesDatos(ym), meta = metaDe(ym), actual = ym === hoy.slice(0, 7), [y, m] = ym.split('-').map(Number), dias = new Date(y, m, 0).getDate(), dia = actual ? Number(hoy.slice(8)) : ym < hoy ? dias : 0;
+  const falta = Math.max(0, r2(meta - D.cobrado)), quedan = dias - dia + (actual ? 1 : 0);
+  return { D, meta, actual, dias, dia, falta, quedan, pct: meta ? Math.round(D.cobrado / meta * 100) : 0, porDia: actual && falta ? falta / quedan : 0, ritmo: meta * dia / dias };
+}
+function metaTexto(a) {
+  if (!a.meta) return 'Define cuánto quieres cobrar al mes para ver tu avance.';
+  if (!a.falta) return `Meta cumplida${a.D.cobrado > a.meta ? `, con ${money(a.D.cobrado - a.meta)} de más` : ''}.`;
+  if (!a.actual) return `Faltaron ${money(a.falta)} para la meta.`;
+  return `Faltan ${money(a.falta)}: ${a.quedan === 1 ? 'hoy es el último día' : `${money(a.porDia)} por día en los ${a.quedan} días que quedan`}. ${a.D.cobrado >= a.ritmo ? 'Vas a buen ritmo.' : `Vas ${money(a.ritmo - a.D.cobrado)} abajo del ritmo.`}`;
+}
+const metaBarra = (a, alto = 12) => `<div class="bar" style="height:${alto}px" role="progressbar" aria-label="Avance de la meta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, a.pct)}"><span style="width:${Math.min(100, a.pct)}%;background:${!a.falta && a.meta ? '#16a34a' : 'var(--brand)'}"></span></div>`;
+const avisoGastos = D => D.faltan.length ? `Este mes no hay registro de ${D.faltan.map(x => x.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' ni $1')}. Lo que queda no es tu ganancia real hasta que captures esos gastos.` : '';
+function metaResumen() {
+  const a = metaAvance(today().slice(0, 7));
+  return `<a href="#/metas" class="card block hover:border-orange-300"><div class="flex items-center justify-between gap-3 mb-2"><div class="font-bold flex items-center gap-2">${ic('target', 'w-5 h-5')}Meta de ${monthLabel(a.D.ym).toLowerCase()}</div><div class="text-sm font-bold whitespace-nowrap">${a.meta ? `${money(a.D.cobrado)} de ${money(a.meta)} · ${a.pct}%` : 'Definir meta'}</div></div>${a.meta ? metaBarra(a, 8) : ''}<div class="text-[12px] text-slate-500 mt-2">${metaTexto(a)}</div></a>`;
+}
+PAGES.metas = () => {
+  const ym = ui.metaMes || today().slice(0, 7), a = metaAvance(ym), D = a.D, P = mesDatos(mesMas(ym, -1)), ant = (v, f = money) => 'Mes anterior: ' + (v == null ? '—' : f(v)), nu = x => String(x);
+  const filas = Array.from({ length: 6 }, (_, i) => mesMas(ym, -i)).map(m => { const x = metaAvance(m); return { m, x }; }).filter(r => r.x.D.cobrado || r.x.D.gastos || r.m === ym);
+  const lista = (t, xs, vacio, color) => `<div class="card"><div class="font-bold mb-3">${t}</div>${xs.length ? `<div class="space-y-3">${xs.slice(0, 6).map(([k, v]) => `<div><div class="flex justify-between gap-3 text-sm mb-1"><span class="truncate">${esc(k)}</span><span class="font-semibold">${money(v)}</span></div><div class="bar"><span style="width:${v / xs[0][1] * 100}%;background:${color}"></span></div></div>`).join('')}</div>` : `<div class="text-sm text-slate-400">${vacio}</div>`}</div>`;
+  return `<div class="space-y-4">
+    <div class="flex items-center justify-between gap-2 flex-wrap">
+      <div class="flex items-center gap-1"><button class="btn btn-sm" data-act="meta-mes" data-n="-1" aria-label="Mes anterior">${ic('chevron-left')}</button><div class="font-bold px-2 min-w-[150px] text-center">${monthLabel(ym)}</div><button class="btn btn-sm" data-act="meta-mes" data-n="1" aria-label="Mes siguiente">${ic('chevron-right')}</button></div>
+      <div class="flex gap-2 flex-wrap"><button class="btn" data-act="meta-edit">${ic('target')}${a.meta ? 'Cambiar meta' : 'Definir meta'}</button><button class="btn btn-primary" data-act="meta-print">${ic('printer')}Reporte en PDF</button></div></div>
+    <section class="card" id="metaCard"><div class="flex items-end justify-between gap-3 flex-wrap mb-3"><div><div class="text-[12px] text-slate-500 font-semibold">Cobrado en el mes, con IVA</div><div class="text-3xl font-extrabold">${money(D.cobrado)}</div></div><div class="text-right"><div class="text-[12px] text-slate-500 font-semibold">Meta</div><div class="text-xl font-bold">${a.meta ? `${money(a.meta)} · ${a.pct}%` : 'Sin definir'}</div></div></div>${a.meta ? metaBarra(a) : ''}<div class="text-sm text-slate-600 mt-2">${metaTexto(a)}</div></section>
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard('Trabajos nuevos', D.trabajos, `${money(D.vendido)} con IVA · ${ant(P.trabajos, nu)}`, 'folder-kanban', '#2563eb')}
+      ${kpiCard('Cotizaciones enviadas', D.cotizaciones, ant(P.cotizaciones, nu), 'file-text', '#7c3aed')}
+      ${kpiCard('Aceptadas', D.cierre == null ? '—' : `${D.aceptadas} · ${D.cierre}%`, ant(P.cierre, x => x + '%'), 'circle-check', '#059669')}
+      ${kpiCard('Clientes nuevos', D.nuevos, ant(P.nuevos, nu), 'users', '#0891b2')}
+      ${kpiCard('Cobrado', money(D.cobrado), ant(P.cobrado), 'trending-up', '#16a34a')}
+      ${kpiCard('Gastos registrados', money(D.gastos), ant(P.gastos), 'trending-down', '#dc2626')}
+      ${kpiCard('Queda', money(D.cobrado - D.gastos), 'Cobrado menos gastos registrados', 'chart-column', '#475569')}
+      ${kpiCard('Por cobrar hoy', money(kpis().porCobrar), 'Saldos de proyectos con IVA', 'hand-coins', '#d97706')}
+    </div>
+    ${avisoGastos(D) ? `<div class="card !border-amber-200 !bg-amber-50 text-sm flex items-center justify-between gap-3 flex-wrap"><span>${avisoGastos(D)}</span><button class="btn btn-sm" data-act="new-mov" data-tipo="egreso">${ic('plus')}Registrar gasto</button></div>` : ''}
+    <div class="grid lg:grid-cols-2 gap-4">${lista('Quién te pagó más', D.clientes, 'Sin cobros este mes.', '#16a34a')}${lista('En qué se gastó', D.categorias, 'Sin gastos registrados.', '#dc2626')}</div>
+    <div class="card !p-0 overflow-hidden"><div class="px-4 py-3 font-bold">Mes por mes</div><div class="scroll-x"><table class="tbl" id="metaTabla"><thead><tr><th>Mes</th><th class="text-right">Cobrado</th><th class="text-right">Meta</th><th class="text-right">Avance</th><th class="text-right">Gastos</th></tr></thead><tbody>${filas.map(({ m, x }) => `<tr><td class="font-semibold">${monthLabel(m)}</td><td class="text-right">${money(x.D.cobrado)}</td><td class="text-right">${x.meta ? money(x.meta) : '—'}</td><td class="text-right font-bold ${x.meta && !x.falta ? 'text-green-700' : ''}">${x.meta ? x.pct + '%' : '—'}</td><td class="text-right">${money(x.D.gastos)}</td></tr>`).join('')}</tbody></table></div></div>
+  </div>`;
+};
+function openMeta() {
+  const ym = ui.metaMes || today().slice(0, 7), P = mesDatos(mesMas(ym, -1));
+  openForm({ title: 'Meta mensual', sub: `Vale desde ${monthLabel(ym).toLowerCase()} hasta que la cambies.${P.cobrado ? ` El mes anterior cobraste ${money(P.cobrado)}.` : ''}`, data: { meta: metaDe(ym) || '' },
+    fields: [{ k: 'meta', label: 'Cuánto quieres cobrar al mes, con IVA', type: 'money', req: true, full: true }],
+    onSave: v => { if (!(num(v.meta) > 0)) { toast('Escribe una meta mayor a cero', 'error'); return; } updateSettings({ metas: { ...(db.settings.metas || {}), [ym]: num(v.meta) } }); closeModal(); render(); toast('Meta guardada', 'ok'); } });
+}
+function metaReporte() {
+  const ym = ui.metaMes || today().slice(0, 7), a = metaAvance(ym), D = a.D, P = mesDatos(mesMas(ym, -1));
+  const f = (l, v, p) => `<tr><td>${l}</td><td class="r num"><b>${v}</b></td><td class="r num">${p}</td></tr>`, t = (tit, xs) => xs.length ? `<h2>${tit}</h2><table class="t"><tbody>${xs.slice(0, 10).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r num">${money2(v)}</td></tr>`).join('')}</tbody></table>` : '';
+  const body = `<div class="panel"><div class="lbl">Cobrado en el mes, con IVA</div><div class="val">${money2(D.cobrado)}${a.meta ? ` · ${a.pct}% de la meta de ${money2(a.meta)}` : ''}</div><div class="nota">${a.meta ? metaTexto(a) : 'Sin meta definida.'}</div></div>
+    <h2>Resumen</h2><table class="t"><thead><tr><th>Concepto</th><th class="r">${monthLabel(ym)}</th><th class="r">${monthLabel(P.ym)}</th></tr></thead><tbody>
+    ${f('Cobrado', money2(D.cobrado), money2(P.cobrado))}${f('Gastos registrados', money2(D.gastos), money2(P.gastos))}${f('Cobrado menos gastos registrados', money2(D.cobrado - D.gastos), money2(P.cobrado - P.gastos))}${f('Trabajos nuevos', D.trabajos, P.trabajos)}${f('Valor de los trabajos nuevos, con IVA', money2(D.vendido), money2(P.vendido))}${f('Cotizaciones enviadas', D.cotizaciones, P.cotizaciones)}${f('Cotizaciones aceptadas', D.aceptadas, P.aceptadas)}${f('Clientes nuevos', D.nuevos, P.nuevos)}</tbody></table>
+    ${avisoGastos(D) ? `<p class="nota"><b>Aviso:</b> ${avisoGastos(D)}</p>` : ''}${t('Quién te pagó más', D.clientes)}${t('En qué se gastó', D.categorias)}
+    <p class="nota" style="margin-top:4mm">${a.actual ? 'El mes todavía no termina. ' : ''}Por cobrar al ${fmtDate(today())}: ${money2(kpis().porCobrar)}. Uso interno.</p>`;
+  brOpen(brDoc({ title: `Reporte mensual ${ym}`, kicker: 'Reporte mensual', h1: monthLabel(ym), folio: [`RM-${ym}`, `Emitido: ${fmtDate(today())}`], body, dot: false }));
+}
+Object.assign(H, { 'meta-edit': () => openMeta(), 'meta-print': () => metaReporte(),
+  'meta-mes': el => { const n = mesMas(ui.metaMes || today().slice(0, 7), Number(el.dataset.n)); if (n > mesMas(today().slice(0, 7), 1)) return; ui.metaMes = n; render(); } });
 </script>
 </body>
 </html>
