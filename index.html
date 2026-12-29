@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.22.2';
+const APP_VERSION = '1.22.3';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -5240,6 +5240,13 @@ const cfdiTc = r => (r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX') ? (nu
 const cfdiYM = s => String(s || '').slice(0, 7);
 const ctMesLabel = ym => { const [y, m] = String(ym).split('-'); return `${CT_MESES[(parseInt(m, 10) || 1) - 1]} ${y}`; };
 const cfdiTipoLbl = r => { const d = cfdiDir(r); if (r.tipo === 'I') return d === 'recibida' ? 'Gasto' : d === 'emitida' ? 'Ingreso' : 'Factura sin clasificar'; if (r.tipo === 'E') return d === 'recibida' ? 'Nota de crédito recibida' : 'Nota de crédito'; return CFDI_TIPOS[r.tipo] || r.tipo; };
+function ctIrA(r) { // muestra la lista donde quedó la factura
+  if (!r) return; const d = cfdiDir(r);
+  if (d === 'emitida' || d === 'recibida') ui.f.ctTab = d === 'emitida' ? 'emitidas' : 'recibidas';
+  if (/^\d{4}-\d{2}/.test(r.fecha || '')) { ui.f.ctMes = cfdiYM(r.fecha); ui.f.ctAlc = 'mes'; }
+  saveUI();
+  return `${d === 'emitida' ? 'Emitidas' : d === 'recibida' ? 'Recibidas' : 'Sin clasificar'} · ${ctMesLabel(cfdiYM(r.fecha))}`;
+}
 const cfdiFolio = r => [r.serie, r.folio].filter(Boolean).join('-') || String(r.uuid || '').slice(0, 8);
 const cfdiContra = r => cfdiDir(r) === 'recibida' ? (r.emisorNombre || r.emisorRfc) : (r.receptorNombre || r.receptorRfc);
 
@@ -5286,7 +5293,7 @@ function cfdiParse(text, nombre) {
 }
 
 async function cfdiImport(files) {
-  const res = { nuevos: 0, dup: 0, err: [] }, sets = [], nombres = {}, pdfs = [];
+  const res = { nuevos: 0, dup: 0, err: [] }, sets = [], nombres = {}, pdfs = []; let ultimo = '';
   for (const fl of files) {
     if (/\.pdf$/i.test(fl.name) || fl.type === 'application/pdf') { pdfs.push(fl); continue; }
     if (!/\.xml$/i.test(fl.name)) { res.err.push(`${fl.name}: no es XML ni PDF (si es .zip, descomprímelo primero)`); continue; }
@@ -5294,17 +5301,19 @@ async function cfdiImport(files) {
       const r = cfdiParse(await fl.text(), fl.name);
       sets.push([r.emisorRfc, r.receptorRfc]); nombres[r.emisorRfc] = r.emisorNombre; nombres[r.receptorRfc] = r.receptorNombre;
       const dePdf = list('cfdi').find(x => x.uuid === r.uuid && x.fuente === 'pdf');
-      if (dePdf) { upsert('cfdi', { ...r, id: dePdf.id, fuente: 'xml', categoria: dePdf.categoria || '', proyectoId: dePdf.proyectoId || '', nota: dePdf.nota || '', fechaPagoManual: dePdf.fechaPagoManual || '' }, { silent: true }); res.nuevos++; continue; }
+      if (dePdf) { ultimo = dePdf.id; upsert('cfdi', { ...r, id: dePdf.id, fuente: 'xml', categoria: dePdf.categoria || '', proyectoId: dePdf.proyectoId || '', nota: dePdf.nota || '', fechaPagoManual: dePdf.fechaPagoManual || '' }, { silent: true }); res.nuevos++; continue; }
       if (list('cfdi').some(x => x.uuid === r.uuid)) { res.dup++; continue; }
       const cli = list('clientes').find(c => c.rfc && [r.receptorRfc, r.emisorRfc].includes(rfcN(c.rfc)));
-      upsert('cfdi', { ...r, estado: 'Vigente', clienteId: cli ? cli.id : '', proyectoId: '', categoria: '', nota: '' }, { silent: true });
+      ultimo = upsert('cfdi', { ...r, estado: 'Vigente', clienteId: cli ? cli.id : '', proyectoId: '', categoria: '', nota: '' }, { silent: true });
       res.nuevos++;
     } catch (e) { res.err.push(`${fl.name}: ${e.message}`); }
   }
   commit();
   if (pdfs.length && !files.some(f => /\.xml$/i.test(f.name))) { cfdiPdfQueue(pdfs); return; }
   if (pdfs.length) setTimeout(() => cfdiPdfQueue(pdfs), 600);
-  toast(`${res.nuevos} factura(s) nueva(s)${res.dup ? ` · ${res.dup} ya estaban` : ''}${res.err.length ? ` · ${res.err.length} con error` : ''}`, res.nuevos ? 'ok' : res.err.length ? 'error' : 'info', 4500);
+  if (!fiscal().rfc && sets.length) { /* el RFC se detecta abajo; la ubicación se calcula al final */ }
+  const dondeTxt = () => { const u = getRec('cfdi', ultimo); return u ? ' · están en ' + ctIrA(u) : ''; };
+  toast(`${res.nuevos} factura(s) nueva(s)${res.dup ? ` · ${res.dup} ya estaban` : ''}${res.err.length ? ` · ${res.err.length} con error` : ''}${fiscal().rfc ? dondeTxt() : ''}`, res.nuevos ? 'ok' : res.err.length ? 'error' : 'info', 6000);
   if (res.err.length) setTimeout(() => alert('No se pudieron leer:\n\n' + res.err.slice(0, 15).join('\n') + (res.err.length > 15 ? `\n… y ${res.err.length - 15} más` : '')), 300);
   if (!fiscal().rfc && sets.length) {
     const cnt = {}; sets.forEach(s => [...new Set(s)].forEach(x => { if (x && !RFC_GENERICOS.includes(x)) cnt[x] = (cnt[x] || 0) + 1; }));
@@ -5381,7 +5390,7 @@ PAGES.contabilidad = () => {
   const f = fiscal(), ym = /^\d{4}-\d{2}$/.test(ui.f.ctMes || '') ? ui.f.ctMes : today().slice(0, 7), anio = ym.slice(0, 4);
   const tab = ['resumen', 'emitidas', 'recibidas', 'anual'].includes(ui.f.ctTab) ? ui.f.ctTab : 'resumen';
   const cf = list('cfdi'), M = cfdiMes(ym);
-  const up = `<label class="btn btn-primary cursor-pointer">${ic('upload')}Subir XML o PDF<input type="file" accept=".xml,.pdf,text/xml,application/xml,application/pdf" multiple class="hidden" data-cfdi-up="1"></label>`;
+  const up = `<label class="btn btn-primary cursor-pointer">${ic('upload')}Subir XML o PDF<input type="file" multiple class="hidden" data-cfdi-up="1"></label>`;
   const head = `<div class="card flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0"><div class="font-bold">Contabilidad y facturas</div>
         <div class="text-sm text-slate-500">${f.rfc ? `<span class="font-mono">${esc(f.rfc)}</span> · ${esc(REGIMENES[f.regimen || '626'] || f.regimen)}` : 'Sube tus XML (emitidos y recibidos) y el sistema detecta tu RFC.'} · ${cf.length} CFDI guardados</div></div>
@@ -5447,12 +5456,13 @@ function ctLista(dir, ym) {
       <select data-f="ctAlc" class="inp !w-auto"><option value="mes">${esc(ctMesLabel(ym))}</option><option value="anio" ${alc === 'anio' ? 'selected' : ''}>Todo ${ym.slice(0, 4)}</option></select>
       <select data-f="ctTipo" class="inp !w-auto"><option value="">Todos los tipos</option>${Object.entries(CFDI_TIPOS).map(([k, v]) => `<option value="${k}" ${tipo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     ${sinDir ? `<div class="card !bg-amber-50 text-sm text-amber-800 flex flex-wrap items-center justify-between gap-2"><span>${ic('alert-triangle')} ${sinDir} factura(s) sin clasificar: no traen tu RFC ${esc(fiscal().rfc || '')} ni como emisor ni como receptor. Dime si son ingreso o gasto.</span><button class="btn btn-sm" data-act="cfdi-clasif">${ic('tags')}Clasificar</button></div>` : ''}
+    ${(() => { const cnt = {}; list('cfdi').filter(r => cfdiDir(r) === dir).forEach(r => { const k = cfdiYM(r.fecha); if (/^\d{4}-\d{2}$/.test(k)) cnt[k] = (cnt[k] || 0) + 1; }); const ks = Object.keys(cnt).sort().reverse().slice(0, 24); return ks.length ? `<div class="flex flex-wrap items-center gap-1.5 text-[12px]"><span class="text-slate-500 mr-1">Meses con facturas:</span>${ks.map(k => `<button class="px-2.5 py-1 rounded-full border ${k === ym && alc === 'mes' ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-200 hover:bg-slate-50'}" data-act="ct-mes" data-v="${k}">${esc(ctMesLabel(k))} · ${cnt[k]}</button>`).join('')}</div>` : ''; })()}
     <div class="grid grid-cols-3 gap-3">${kpiCard(dir === 'emitida' ? 'Facturado (sin IVA)' : 'Gastos (sin IVA)', money(sum('subtotal') - sum('descuento')), `${vig.length} factura(s) de ingreso vigentes`, dir === 'emitida' ? 'arrow-up-right' : 'arrow-down-left', dir === 'emitida' ? '#15803d' : '#64748b')}${kpiCard('IVA', money(sum('ivaTras')), dir === 'emitida' ? 'Trasladado' : 'Pagado a proveedores', 'percent', '#ea580c')}${kpiCard('Total', money(sum('total')), rows.filter(r => !cfdiVig(r)).length + ' cancelada(s) fuera del total', 'sigma', '#1d4ed8')}</div>
     <div class="card !p-0 overflow-hidden">${rows.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Fecha</th><th>Folio</th><th>${dir === 'emitida' ? 'Cliente' : 'Proveedor'}</th><th class="hidden md:table-cell">${dir === 'emitida' ? 'Proyecto' : 'Categoría'}</th><th class="hidden sm:table-cell">Tipo</th><th class="text-right">Total</th></tr></thead><tbody>
       ${rows.map(r => { const pj = getRec('proyectos', r.proyectoId); const cxl = !cfdiVig(r);
         return `<tr class="row-link ${cxl ? 'opacity-50' : ''}" data-act="cfdi-open" data-id="${r.id}"><td class="whitespace-nowrap">${fmtDateShort(r.fecha)}</td><td class="whitespace-nowrap">${esc(cfdiFolio(r))}${r.fuente === 'pdf' ? ' <span class="text-amber-700 text-[11px] font-semibold">PDF</span>' : ''}${r.prueba ? ' <span class="text-sky-700 text-[11px] font-semibold">PRUEBA</span>' : cxl ? ' <span class="text-red-600 text-[11px] font-semibold">CANCELADA</span>' : ''}</td><td><div class="truncate max-w-[240px]">${esc(cfdiContra(r))}</div><div class="text-[11px] text-slate-400 truncate max-w-[240px]">${esc((r.conceptos || [])[0] ? r.conceptos[0].d : '')}</div></td>
           <td class="hidden md:table-cell text-sm">${dir === 'emitida' ? (pj ? esc(pj.folio || pj.nombre || '') : '<span class="text-slate-400">—</span>') : esc(r.categoria || '—')}</td>
-          <td class="hidden sm:table-cell text-[12px]">${esc(cfdiTipoLbl(r))}${r.tipo === 'I' ? ' · ' + esc(r.metodoPago || 'PUE') : ''}</td><td class="text-right tabular-nums whitespace-nowrap">${r.tipo === 'P' ? money2((r.pagos || []).reduce((s, p) => s + p.impPagado, 0)) : money2(r.total)}${r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX' ? ' ' + esc(r.moneda) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : emptyState('No hay facturas en este periodo.')}</div>`;
+          <td class="hidden sm:table-cell text-[12px]">${esc(cfdiTipoLbl(r))}${r.tipo === 'I' ? ' · ' + esc(r.metodoPago || 'PUE') : ''}</td><td class="text-right tabular-nums whitespace-nowrap">${r.tipo === 'P' ? money2((r.pagos || []).reduce((s, p) => s + p.impPagado, 0)) : money2(r.total)}${r.moneda && r.moneda !== 'MXN' && r.moneda !== 'XXX' ? ' ' + esc(r.moneda) : ''}</td></tr>`; }).join('')}</tbody></table></div>` : emptyState(list('cfdi').some(r => cfdiDir(r) === dir) ? 'No hay facturas en este mes. Toca uno de los meses de arriba para ver las demás.' : 'No hay facturas en este periodo.')}</div>`;
 }
 function ctAnual(anio) {
   const ms = Array.from({ length: 12 }, (_, i) => cfdiMes(`${anio}-${pad(i + 1)}`));
@@ -5596,14 +5606,15 @@ function cfdiPdfParse(lines) {
 let pdfCtx = null;
 async function cfdiPdfQueue(files) {
   ui.pdfQ = (ui.pdfQ || []).concat(files);
-  if (!pdfCtx) cfdiPdfNext();
+  if (!pdfCtx || !document.getElementById('cfp_uuid')) { pdfCtx = null; cfdiPdfNext(); }
 }
 async function cfdiPdfNext() {
   const file = (ui.pdfQ || []).shift(); pdfCtx = null;
   if (!file) { render(); return; }
   toast(`Leyendo ${file.name}…`, 'info', 2000);
   let d = { leido: false };
-  try { d = cfdiPdfParse(await pdfLines(file)); } catch (e) { console.warn('PDF', e); }
+  try { d = cfdiPdfParse(await Promise.race([pdfLines(file), new Promise((_, rej) => setTimeout(() => rej(new Error('tardó demasiado')), 25000))])); }
+  catch (e) { console.warn('PDF', e); toast('No pude leer el PDF (' + e.message + '). Captura los datos a mano.', 'error', 5000); d = { leido: false, leerError: true }; }
   const ya = d.uuid && list('cfdi').find(x => x.uuid === d.uuid);
   if (ya && ya.fuente !== 'pdf') {
     if (Sync.hasToken()) { try { const meta = await Sync.uploadFile(file, { prefix: 'CFDI-' + cfdiFolio(ya), description: `PDF de la factura ${ya.uuid}` }); upsert('cfdi', { id: ya.id, adjuntos: [...(ya.adjuntos || []), meta] }, { silent: true }); commit(); toast(`Ya tenías el XML de ${cfdiFolio(ya)}: le adjunté el PDF`, 'ok', 4000); } catch (e) { toast('No se pudo subir el PDF a Drive: ' + e.message, 'error'); } }
@@ -5693,7 +5704,7 @@ async function cfdiPdfSave(btn) {
     try { const meta = await Sync.uploadFile(c.file, { prefix: 'CFDI-' + (v.folio || v.emisorRfc || 'PDF'), description: `Factura recibida de ${v.emisorNombre || v.emisorRfc}` }); const r = getRec('cfdi', id); upsert('cfdi', { id, adjuntos: [...((r && r.adjuntos) || []), meta] }, { silent: true }); commit(); }
     catch (e) { toast('La factura quedó registrada, pero el PDF no se pudo subir a Drive: ' + e.message, 'error', 5000); }
   }
-  closeModal(); toast(prev ? 'Factura corregida' : `Factura de ${v.emisorNombre || v.emisorRfc || 'proveedor'} registrada`, 'ok');
+  closeModal(); const donde = ctIrA(getRec('cfdi', id)); toast(`${prev ? 'Factura corregida' : `Factura de ${v.emisorNombre || v.emisorRfc || 'proveedor'} registrada`} · está en ${donde}`, 'ok', 5000);
   if (c.file) cfdiPdfNext(); else { pdfCtx = null; render(); }
 }
 Object.assign(H, {
@@ -5705,6 +5716,7 @@ document.addEventListener('input', e => { if (e.target && e.target.id && e.targe
 document.addEventListener('change', e => { const t = e.target; if (t && t.dataset && t.dataset.cfdiUp && t.files && t.files.length) { const fs = Array.from(t.files); t.value = ''; cfdiImport(fs); } });
 Object.assign(H, {
   'ct-tab': el => { ui.f.ctTab = el.dataset.v; saveUI(); render(); },
+  'ct-mes': el => { ui.f.ctMes = el.dataset.v; ui.f.ctAlc = 'mes'; saveUI(); render(); },
   'ct-ir-mes': el => { ui.f.ctMes = el.dataset.v; ui.f.ctTab = 'resumen'; saveUI(); render(); },
   'cfdi-open': (el, e) => { if (e) e.stopPropagation(); openCfdi(el.dataset.id); },
   'cfdi-clasif': () => {
