@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.20.1';
+const APP_VERSION = '1.21.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -143,7 +143,7 @@ const MULTIPART_LIMIT = 5 * 1024 * 1024;        // > 5 MB → subida reanudable
 const TOMBSTONE_TTL = 90 * 24 * 3600 * 1000;     // registros borrados se purgan a los 90 días
 const POLL_MS = 30000;                            // revisión de cambios remotos
 
-const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos','salidas','docsProy','cfdi','tutoriales'];
+const COLLECTIONS = ['proyectos','clientes','cotizaciones','compras','movimientos','avisos','catalogo','bitacora','hjPedidos','hjInformes','hjJornadas','legal','invMovs','ventasPos','citas','pedidos','salidas','docsProy','cfdi','tutoriales','maquinas'];
 const PROCESOS = ['Router CNC','Láser CO₂','Carpintería','Impresión 3D','Herrería','Mixto'];
 const ETAPAS = ['Cotización','Aprobado','Diseño','Producción','Acabado','Listo para entregar','Entregado','Cancelado'];
 const ETAPAS_TALLER = ['Aprobado','Diseño','Producción','Acabado','Listo para entregar'];
@@ -653,6 +653,7 @@ function overdueItems() {
   list('proyectos').forEach(p => { if (isActive(p) && p.etapa !== 'Cotización' && isYMD(p.fechaEntrega) && p.fechaEntrega < t) out.push({ kind:'entrega', id:p.id, title:`Entrega: ${p.nombre}`, fecha:p.fechaEntrega }); });
   list('hjPedidos').forEach(p => { if (!hjDone(p) && isYMD(p.fechaEntrega) && p.fechaEntrega < t) out.push({ kind:'hj', id:p.id, title:`Hebillas JA: ${p.titulo} (${hjPendiente(p)} pend.)`, fecha:p.fechaEntrega }); });
   list('salidas').forEach(x => { if (['Enviada', 'En proceso', 'Regreso parcial'].includes(x.estado) && isYMD(x.regreso) && x.regreso < t) out.push({ kind:'salida', id:x.id, title:`Regreso de ${x.proceso}: ${x.folio} · ${x.destino}`, fecha:x.regreso }); });
+  out.push(...maqVencidas());
   return out.sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
 function eventsByDate() {
@@ -665,6 +666,7 @@ function eventsByDate() {
   list('hjPedidos').forEach(p => { if (p.etapa !== 'Cancelado') add(p.fechaEntrega, { kind:'hj', id:p.id, title:`Hebillas JA · ${p.titulo} (${hjPendiente(p)} pend.)`, done: p.etapa === 'Entregado', color: p.etapa === 'Entregado' ? '#94a3b8' : '#0891b2' }); });
   list('citas').forEach(c => { if (!['Cancelada', 'No asistió'].includes(c.estado)) add(c.fecha, { kind:'cita', id:c.id, title:`Cita · ${c.tipo} · ${c.nombre || ''}`, hora:c.hora, tipo:c.estado, done:c.estado === 'Realizada', color: c.estado === 'Solicitada' ? '#d97706' : '#0891b2' }); });
   list('salidas').forEach(x => { if (x.estado !== 'Cancelada') add(x.regreso, { kind:'salida', id:x.id, title:`Regresa de ${x.proceso} · ${x.folio} · ${x.destino}`, tipo:'Proceso externo · ' + x.estado, done: x.estado === 'Recibida', color: x.estado === 'Recibida' ? '#94a3b8' : '#d97706' }); });
+  maqPorDia().forEach(x => add(x.fecha, { kind:'maq', id:x.id, title:x.title, tipo:'Mantenimiento de máquinas', done:false, color:'#0f766e' }));
   Object.values(map).forEach(arr => arr.sort((a, b) => String(a.hora || '99').localeCompare(String(b.hora || '99'))));
   return map;
 }
@@ -691,6 +693,7 @@ const NAV = [
   { id:'seguimiento', label:'Seguimiento y cobranza', icon:'hand-coins', group:'Operación' },
   { id:'proyectos', label:'Proyectos', icon:'folder-kanban', group:'Operación' },
   { id:'produccion', label:'Producción', icon:'factory', group:'Operación' },
+  { id:'maquinas', label:'Máquinas', icon:'wrench', group:'Operación' },
   { id:'hebillas', label:'Hebillas JA', icon:'award', group:'Operación' },
   { id:'salidas', label:'Salidas a proceso', icon:'arrow-up-from-line', group:'Operación' },
   { id:'archivo', label:'Archivo', icon:'archive', group:'Operación' },
@@ -874,7 +877,7 @@ function dayPanelHTML() {
     ${e.length ? `<div class="space-y-2">${e.map(x => eventRow(x)).join('')}</div>` : `<div class="text-sm text-slate-400 py-3">Sin compromisos este día.</div>`}</div>`;
 }
 function eventRow(x) {
-  const act = x.kind === 'aviso' ? 'edit-aviso' : x.kind === 'entrega' ? 'open-proyecto' : x.kind === 'hj' ? 'open-hj' : x.kind === 'legal' ? 'legal-view' : x.kind === 'cita' ? 'cita-edit' : x.kind === 'salida' ? 'sal-open' : 'edit-cotizacion';
+  const act = x.kind === 'aviso' ? 'edit-aviso' : x.kind === 'entrega' ? 'open-proyecto' : x.kind === 'hj' ? 'open-hj' : x.kind === 'legal' ? 'legal-view' : x.kind === 'cita' ? 'cita-edit' : x.kind === 'salida' ? 'sal-open' : x.kind === 'maq' ? 'maq-open' : 'edit-cotizacion';
   return `<div class="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
     ${x.kind === 'aviso' ? `<button data-act="toggle-aviso" data-id="${x.id}" class="shrink-0 ${x.done ? 'text-green-600' : 'text-slate-300'}" aria-label="Completar">${ic(x.done ? 'circle-check' : 'circle', 'w-5 h-5')}</button>` : `<span class="status-dot" style="background:${x.color}"></span>`}
     <button data-act="${act}" data-id="${x.id}" class="flex-1 min-w-0 text-left"><div class="text-sm font-medium truncate ${x.done ? 'line-through text-slate-400' : ''}">${esc(x.title)}</div><div class="text-[11px] text-slate-500">${x.hora ? esc(x.hora) + ' · ' : ''}${x.tipo ? esc(x.tipo) : x.kind === 'entrega' ? 'Entrega de proyecto' : x.kind === 'hj' ? 'Entrega Hebillas JA' : 'Cotización'}</div></button></div>`;
@@ -1112,7 +1115,7 @@ PAGES.agenda = () => {
   const next = [];
   for (let i = 0; i <= 14; i++) { const d = parseYMD(t); d.setDate(d.getDate() + i); const k = ymd(d); (ev[k] || []).filter(x => !x.done).forEach(x => next.push({ ...x, fecha:k })); }
   return `<div class="space-y-4">
-    ${od.length ? `<div class="card !border-red-200 !bg-red-50"><div class="font-bold text-red-700 flex items-center gap-2 mb-2">${ic('triangle-alert')}${od.length} fuera de plazo</div><div class="space-y-2">${od.map(o => `<div class="flex items-center gap-2 bg-white rounded-xl border border-red-100 px-3 py-2"><button class="flex-1 min-w-0 text-left" data-act="${o.kind === 'aviso' ? 'edit-aviso' : o.kind === 'hj' ? 'open-hj' : o.kind === 'salida' ? 'sal-open' : 'open-proyecto'}" data-id="${o.id}"><div class="text-sm font-semibold truncate">${esc(o.title)}</div><div class="text-[11px] text-red-600">${fmtDate(o.fecha)} · hace ${Math.abs(daysFromToday(o.fecha))} día(s)</div></button>${o.kind === 'aviso' ? `<button class="btn btn-sm" data-act="toggle-aviso" data-id="${o.id}">${ic('check')}Completado</button>` : `<button class="btn btn-sm" data-act="${o.kind === 'hj' ? 'open-hj' : o.kind === 'salida' ? 'sal-open' : 'open-proyecto'}" data-id="${o.id}">Atender</button>`}</div>`).join('')}</div></div>` : ''}
+    ${od.length ? `<div class="card !border-red-200 !bg-red-50"><div class="font-bold text-red-700 flex items-center gap-2 mb-2">${ic('triangle-alert')}${od.length} fuera de plazo</div><div class="space-y-2">${od.map(o => `<div class="flex items-center gap-2 bg-white rounded-xl border border-red-100 px-3 py-2"><button class="flex-1 min-w-0 text-left" data-act="${o.kind === 'aviso' ? 'edit-aviso' : o.kind === 'hj' ? 'open-hj' : o.kind === 'salida' ? 'sal-open' : o.kind === 'maq' ? 'maq-open' : 'open-proyecto'}" data-id="${o.id}"><div class="text-sm font-semibold truncate">${esc(o.title)}</div><div class="text-[11px] text-red-600">${fmtDate(o.fecha)} · hace ${Math.abs(daysFromToday(o.fecha))} día(s)</div></button>${o.kind === 'aviso' ? `<button class="btn btn-sm" data-act="toggle-aviso" data-id="${o.id}">${ic('check')}Completado</button>` : `<button class="btn btn-sm" data-act="${o.kind === 'hj' ? 'open-hj' : o.kind === 'salida' ? 'sal-open' : o.kind === 'maq' ? 'maq-open' : 'open-proyecto'}" data-id="${o.id}">Atender</button>`}</div>`).join('')}</div></div>` : ''}
     <div class="grid lg:grid-cols-3 gap-5">
       <div class="card lg:col-span-2">${calendarHTML({ big:true })}</div>
       <div class="space-y-5">
@@ -6801,6 +6804,97 @@ Object.assign(H, {
     upsert(x.col, { id: x.id, resena: { fecha: today(), como: 'pedida' } }); toast('Marcada como pedida. Si no la enviaste, regrésala a la lista.', 'ok', 5000); },
   'res-omitir': el => { upsert(el.dataset.col, { id: el.dataset.id, resena: { fecha: today(), como: 'omitir' } }); toast('Quitado. Puedes regresarlo desde "Ya atendidas".', 'ok'); },
   'res-regresar': el => { upsert(el.dataset.col, { id: el.dataset.id, resena: {} }); }
+});
+
+/* =====================================================================
+   MÁQUINAS Y MANTENIMIENTO (v1.21.0)
+   Cada máquina guarda sus tareas ({id, t, dias, ultimo}) y su historial de servicios y fallas.
+   ===================================================================== */
+const MAQ_TIPOS = ['Router CNC', 'Láser CO₂', 'Impresión 3D', 'Otra'];
+const MAQ_TAREAS = {
+  'Router CNC': [['Limpiar y lubricar guías y husillos', 7], ['Revisar boquillas, tuerca y portaherramienta', 30], ['Revisar tornillos, bandas y cables', 30], ['Limpiar extractor y filtros', 30], ['Revisar escuadra y nivel de la mesa', 90]],
+  'Láser CO₂': [['Limpiar lente y espejos', 7], ['Revisar nivel y temperatura del agua', 7], ['Limpiar extractor y ductos', 30], ['Limpiar y lubricar guías', 30], ['Cambiar el agua de enfriamiento', 90], ['Revisar alineación de espejos', 90]],
+  'Impresión 3D': [['Limpiar cama y boquilla', 7], ['Lubricar ejes y revisar bandas', 30], ['Revisar o cambiar la boquilla', 90]]
+};
+const maqTareas = tipo => (MAQ_TAREAS[tipo] || []).map(([t, dias]) => ({ id: uid(), t, dias, ultimo: '' }));
+const maqMas = (f, n) => { const d = parseYMD(f); d.setDate(d.getDate() + n); return ymd(d); };
+const maqDesde = m => isYMD(m.desde) ? m.desde : m.createdAt ? ymd(new Date(m.createdAt)) : today();
+const maqToca = (m, x) => maqMas(isYMD(x.ultimo) ? x.ultimo : maqDesde(m), Math.max(1, num(x.dias)));
+/* Una sola línea por máquina y día, para no llenar la agenda. */
+function maqPorDia() {
+  const out = new Map();
+  list('maquinas').forEach(m => (m.tareas || []).forEach(x => { const f = maqToca(m, x), k = m.id + f; if (!out.has(k)) out.set(k, { id: m.id, nombre: m.nombre, fecha: f, tareas: [] }); out.get(k).tareas.push(x.t); }));
+  return [...out.values()].map(x => ({ ...x, title: `Mantenimiento: ${x.nombre} · ${x.tareas.length === 1 ? x.tareas[0] : x.tareas.length + ' tareas'}` }));
+}
+function maqVencidas() {
+  const por = new Map();
+  maqPorDia().filter(x => x.fecha < today()).forEach(x => { const y = por.get(x.id); por.set(x.id, y ? { ...y, fecha: y.fecha < x.fecha ? y.fecha : x.fecha, tareas: [...y.tareas, ...x.tareas] } : x); });
+  return [...por.values()].map(x => ({ kind: 'maq', id: x.id, fecha: x.fecha, title: `Mantenimiento: ${x.nombre} · ${x.tareas.length === 1 ? x.tareas[0] : x.tareas.length + ' tareas'}` }));
+}
+const maqAnio = m => { const d = maqMas(today(), -365), h = (m.historial || []).filter(x => x.fecha >= d); return { costo: h.reduce((s, x) => s + num(x.costo), 0), horas: h.reduce((s, x) => s + num(x.horas), 0), fallas: h.filter(x => x.tipo === 'Falla').length }; };
+const maqEspera = m => list('proyectos').filter(p => isActive(p) && !['Cotización', 'Listo para entregar'].includes(p.etapa) && p.proceso === m.tipo).length;
+
+PAGES.maquinas = () => {
+  const ms = list('maquinas').sort((a, b) => String(a.nombre).localeCompare(String(b.nombre))), t = today();
+  if (!ms.length) return `<div class="space-y-4">${bannerConnect()}<div class="card space-y-3" id="maqInicio"><h2 class="font-bold text-lg">Agrega tus máquinas</h2>
+    <p class="text-sm">Empieza con router CNC, láser CO₂ e impresora 3D, con una lista de tareas sugeridas. La app te avisa cuándo toca cada una.</p>
+    <p class="text-sm text-slate-500">Los plazos son un punto de partida. Ajústalos con el manual de cada máquina y según cuánto la uses.</p>
+    <div class="flex flex-wrap gap-2"><button class="btn btn-primary" data-act="maq-tres">${ic('plus')}Agregar las tres</button><button class="btn" data-act="maq-nueva">Agregar otra máquina</button></div></div></div>`;
+  const venc = ms.reduce((s, m) => s + (m.tareas || []).filter(x => maqToca(m, x) < t).length, 0), sem = ms.reduce((s, m) => s + (m.tareas || []).filter(x => { const f = maqToca(m, x); return f >= t && f <= maqMas(t, 7); }).length, 0), an = ms.map(maqAnio);
+  const tarea = (m, x) => { const f = maqToca(m, x), d = Math.round((parseYMD(f) - parseYMD(t)) / 864e5), k = `data-id="${m.id}" data-t="${x.id}"`;
+    return `<div class="px-4 py-3 flex items-center gap-3" data-tarea="${x.id}"><button class="flex-1 min-w-0 text-left" data-act="maq-tarea" ${k}><div class="text-sm font-medium">${esc(x.t)}</div><div class="text-[12px] ${d < 0 ? 'text-red-600 font-semibold' : d <= 7 ? 'text-amber-700' : 'text-slate-500'}">${d < 0 ? `Atrasada ${-d} día${d === -1 ? '' : 's'}` : d === 0 ? 'Toca hoy' : `Toca el ${fmtDate(f)}`} · cada ${num(x.dias)} días${isYMD(x.ultimo) ? ` · última: ${fmtDate(x.ultimo)}` : ' · sin registro'}</div></button><button class="btn btn-sm ${d <= 0 ? 'btn-primary' : ''}" data-act="maq-hecho" ${k}>${ic('check')}Hecho</button></div>`; };
+  return `<div class="space-y-4">${bannerConnect()}
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard('Tareas atrasadas', venc, 'Mantenimiento vencido', 'triangle-alert', '#dc2626')}
+      ${kpiCard('Próximos 7 días', sem, 'Tareas por hacer', 'calendar-days', '#d97706')}
+      ${kpiCard('Gasto en 12 meses', money(an.reduce((s, x) => s + x.costo, 0)), 'Servicios y reparaciones', 'wallet', '#475569')}
+      ${kpiCard('Horas detenidas', an.reduce((s, x) => s + x.horas, 0), 'En 12 meses, todas las máquinas', 'clock', '#7c3aed')}
+    </div>
+    <div class="flex flex-wrap items-center gap-2"><button class="btn btn-primary" data-act="maq-nueva">${ic('plus')}Agregar máquina</button><span class="text-[12px] text-slate-500">Antes de dar mantenimiento, apaga y desconecta la máquina.</span></div>
+    ${ms.map(m => { const a = maqAnio(m), par = m.estado === 'Detenida', n = par ? maqEspera(m) : 0, h = [...(m.historial || [])].sort((x, y) => String(y.fecha).localeCompare(String(x.fecha)) || num(y.at) - num(x.at)), todo = (ui.maqHist || '') === m.id;
+      return `<section class="card !p-0 overflow-hidden" data-maq="${m.id}"><div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2"><button class="text-left min-w-0 mr-auto" data-act="maq-open" data-id="${m.id}"><h2 class="font-bold truncate">${esc(m.nombre)}</h2><div class="text-[12px] text-slate-500 truncate">${esc([m.tipo, m.modelo].filter(Boolean).join(' · '))}</div></button>${badge(par ? 'Detenida' : 'Trabajando', par ? '#dc2626' : '#15803d')}<button class="btn btn-sm" data-act="maq-registro" data-id="${m.id}">${ic('plus')}Registrar falla o servicio</button><button class="btn btn-sm" data-act="maq-edit" data-id="${m.id}">${ic('pencil')}Editar</button></div>
+      ${par ? `<div class="px-4 py-2 bg-red-50 text-sm text-red-700 flex flex-wrap items-center gap-3"><span>${n ? `${n} proyecto${n === 1 ? '' : 's'} en curso ${n === 1 ? 'usa' : 'usan'} este proceso. Revisa sus fechas de entrega.` : 'Está fuera de servicio.'}</span><button class="btn btn-sm" data-act="maq-lista" data-id="${m.id}">Ya funciona</button></div>` : ''}
+      <div class="divide-y divide-slate-100">${[...(m.tareas || [])].sort((x, y) => maqToca(m, x).localeCompare(maqToca(m, y))).map(x => tarea(m, x)).join('') || '<div class="px-4 py-3 text-sm text-slate-500">Sin tareas.</div>'}</div>
+      <div class="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center gap-2"><button class="btn btn-sm" data-act="maq-tarea" data-id="${m.id}">${ic('plus')}Agregar tarea</button><button class="btn btn-sm" data-act="maq-hist" data-id="${m.id}">${ic('history')}${todo ? 'Ocultar historial' : `Historial (${h.length})`}</button><span class="text-[12px] text-slate-500 ml-auto">12 meses: ${a.fallas} falla${a.fallas === 1 ? '' : 's'} · ${a.horas} h detenida · ${money(a.costo)}</span></div>
+      ${todo ? `<div class="divide-y divide-slate-100 border-t border-slate-100" data-hist>${h.slice(0, 50).map(x => `<div class="px-4 py-2 flex items-center gap-3 text-sm"><div class="flex-1 min-w-0"><b>${esc(x.tipo)}</b> · ${esc(x.texto)}<div class="text-[12px] text-slate-500">${fmtDate(x.fecha)}${num(x.horas) ? ` · ${num(x.horas)} h detenida` : ''}${num(x.costo) ? ` · ${money2(x.costo)}` : ''}</div></div><button class="btn btn-sm" data-act="maq-hist-del" data-id="${m.id}" data-h="${x.id}" aria-label="Quitar del historial">${ic('trash-2')}</button></div>`).join('') || '<div class="px-4 py-3 text-sm text-slate-500">Todavía no hay registros.</div>'}</div>` : ''}</section>`; }).join('')}
+  </div>`;
+};
+function openMaquina(id) {
+  const m = id ? getRec('maquinas', id) : null;
+  openForm({ title: m ? 'Editar máquina' : 'Agregar máquina', data: m || { tipo: 'Router CNC', estado: 'Trabajando' }, fields: [
+    { k: 'nombre', label: 'Nombre', req: true, ph: 'Router CNC' }, { k: 'tipo', label: 'Tipo', type: 'select', options: MAQ_TIPOS },
+    { k: 'modelo', label: 'Marca y modelo' }, { k: 'estado', label: 'Estado', type: 'select', options: ['Trabajando', 'Detenida'] },
+    { k: 'notas', label: 'Notas (refacciones, técnico, garantía)', type: 'textarea' }],
+    onDelete: m ? () => { if (confirm(`¿Eliminar ${m.nombre} con sus tareas e historial? Los gastos en Finanzas se conservan.`)) { removeRec('maquinas', m.id); closeModal(); } } : null,
+    onSave: v => { upsert('maquinas', m ? { id: m.id, ...v } : { ...v, desde: today(), tareas: maqTareas(v.tipo), historial: [] }); closeModal(); toast('Máquina guardada', 'ok'); } });
+}
+function openMaqTarea(id, tid) {
+  const m = getRec('maquinas', id); if (!m) return; const x = (m.tareas || []).find(y => y.id === tid);
+  openForm({ title: x ? 'Editar tarea' : 'Agregar tarea', sub: m.nombre, data: x || { dias: 30 }, fields: [{ k: 't', label: 'Qué se hace', req: true, full: true }, { k: 'dias', label: 'Cada cuántos días', type: 'number', min: 1, req: true }, { k: 'ultimo', label: 'Última vez que se hizo', type: 'date' }],
+    onDelete: x ? () => { if (confirm('¿Eliminar esta tarea?')) { const r = getRec('maquinas', id); upsert('maquinas', { id, tareas: r.tareas.filter(y => y.id !== tid) }); closeModal(); } } : null,
+    onSave: v => { const dias = Math.round(num(v.dias)); if (dias < 1 || dias > 3650) { toast('Escribe entre 1 y 3650 días', 'error'); return; } if (v.ultimo > today()) { toast('La última vez no puede ser una fecha futura', 'error'); return; }
+      const r = getRec('maquinas', id), n = { t: v.t, dias, ultimo: v.ultimo || '' }; upsert('maquinas', { id, tareas: x ? r.tareas.map(y => y.id === tid ? { ...y, ...n } : y) : [...(r.tareas || []), { id: uid(), ...n }] }); closeModal(); toast('Tarea guardada', 'ok'); } });
+}
+function openMaqRegistro(id) {
+  const m = getRec('maquinas', id); if (!m) return;
+  openForm({ title: 'Registrar falla o servicio', sub: m.nombre, data: { fecha: today(), tipo: 'Falla', estado: m.estado || 'Trabajando' }, fields: [
+    { k: 'tipo', label: 'Qué fue', type: 'select', options: ['Falla', 'Servicio', 'Refacción'] }, { k: 'fecha', label: 'Fecha', type: 'date', req: true }, { k: 'texto', label: 'Qué pasó o qué se hizo', req: true, full: true },
+    { k: 'horas', label: 'Horas que estuvo detenida', type: 'number', min: 0 }, { k: 'costo', label: 'Costo pagado', type: 'money', min: 0, hint: 'Si pones un costo, se registra también como gasto en Finanzas.' },
+    { k: 'metodo', label: 'Cómo se pagó', type: 'select', options: METODOS }, { k: 'estado', label: 'Cómo queda la máquina', type: 'select', options: ['Trabajando', 'Detenida'] }],
+    onSave: v => { const costo = num(v.costo), horas = num(v.horas); if (costo < 0 || horas < 0) { toast('Costo y horas no pueden ser negativos', 'error'); return; } if (v.fecha > today()) { toast('La fecha no puede ser futura', 'error'); return; }
+      const mov = costo > 0 ? upsert('movimientos', { tipo: 'egreso', fecha: v.fecha, monto: costo, categoria: 'Mantenimiento', concepto: `${m.nombre}: ${v.texto}`, metodo: v.metodo, proyectoId: '', notas: '' }, { silent: true }) : '';
+      const r = getRec('maquinas', id); upsert('maquinas', { id, estado: v.estado, historial: [...(r.historial || []), { id: uid(), at: Date.now(), tipo: v.tipo, fecha: v.fecha, texto: v.texto, horas, costo, movId: mov }] }); closeModal(); toast(mov ? 'Guardado. También quedó como gasto en Finanzas.' : 'Guardado', 'ok', 4000); } });
+}
+Object.assign(H, {
+  'maq-tres': () => { if (list('maquinas').length) return; [['Router CNC', 'Router CNC'], ['Láser CO₂', 'Láser CO₂'], ['Impresora 3D', 'Impresión 3D']].forEach(([nombre, tipo]) => upsert('maquinas', { nombre, tipo, modelo: '', estado: 'Trabajando', notas: '', desde: today(), tareas: maqTareas(tipo), historial: [] }, { silent: true })); render(); toast('Listo. Ajusta los plazos con el manual de cada máquina.', 'ok', 5000); },
+  'maq-nueva': () => openMaquina(), 'maq-edit': el => openMaquina(el.dataset.id), 'maq-tarea': el => openMaqTarea(el.dataset.id, el.dataset.t), 'maq-registro': el => openMaqRegistro(el.dataset.id),
+  'maq-open': el => { if (ui.route !== 'maquinas') { location.hash = '#/maquinas'; return; } openMaquina(el.dataset.id); },
+  'maq-lista': el => { upsert('maquinas', { id: el.dataset.id, estado: 'Trabajando' }); toast('Máquina trabajando', 'ok'); },
+  'maq-hist': el => { ui.maqHist = ui.maqHist === el.dataset.id ? '' : el.dataset.id; render(); },
+  'maq-hecho': el => { const m = getRec('maquinas', el.dataset.id), x = m && (m.tareas || []).find(y => y.id === el.dataset.t); if (!x) return; if (x.ultimo === today()) { toast('Ya la registraste hoy', 'info'); return; }
+    upsert('maquinas', { id: m.id, tareas: m.tareas.map(y => y.id === x.id ? { ...y, ultimo: today() } : y), historial: [...(m.historial || []), { id: uid(), at: Date.now(), tipo: 'Tarea', fecha: today(), texto: x.t, tareaId: x.id, antes: x.ultimo || '' }] }); toast('Registrada. Para deshacer, quítala del historial.', 'ok', 4000); },
+  'maq-hist-del': el => { const m = getRec('maquinas', el.dataset.id), h = m && (m.historial || []).find(y => y.id === el.dataset.h); if (!h || !confirm(`¿Quitar "${h.texto}" del historial?${h.movId ? ' El gasto en Finanzas se conserva.' : ''}`)) return;
+    upsert('maquinas', { id: m.id, historial: m.historial.filter(y => y.id !== h.id), tareas: (m.tareas || []).map(y => y.id === h.tareaId && y.ultimo === h.fecha ? { ...y, ultimo: h.antes || '' } : y) }); }
 });
 </script>
 </body>
