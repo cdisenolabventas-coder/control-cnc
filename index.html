@@ -30,7 +30,7 @@ try { if (window.top !== window.self) { let ajeno = false; try { ajeno = window.
     };
   }
 </script>
-<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" integrity="sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge" crossorigin="anonymous" onerror="(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js';s.integrity='sha384-ieG+IKD0d/ZPXyCBTMVAbqsQdns8QGJR/e26WMw7M4fkaI/rHcS/YIoi+ah9WGge';s.crossOrigin='anonymous';s.onload=function(){try{if(typeof icons==='function')icons();else lucide.createIcons();}catch(e){}};document.head.appendChild(s);})()"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
   :root { --brand:#f97316; --brand-d:#ea580c; --ink:#0f172a; --line:#e2e8f0; --muted:#64748b; }
@@ -138,7 +138,7 @@ try { if (window.top !== window.self) { let ajeno = false; try { ajeno = window.
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.23.0';
+const APP_VERSION = '1.23.1';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
