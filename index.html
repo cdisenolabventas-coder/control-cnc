@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.20.0';
+const APP_VERSION = '1.20.1';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -6795,7 +6795,7 @@ function resenaVista() {
   return `<div class="text-sm text-slate-500">Clientes con trabajos entregados. "Pedir reseña" abre WhatsApp con el mensaje y tu enlace de Google: tú lo envías. Pídela a todos por igual y sin dar nada a cambio.</div>${f.length ? caja('Por pedir', f) : `<div class="card">${emptyState('No hay reseñas por pedir. Cuando marques un trabajo como entregado, aparecerá aquí.')}</div>`}${h.length ? caja('Ya atendidas', h) : ''}`;
 }
 Object.assign(H, {
-  'tel-filtro': () => { ui.f.sinTel = !ui.f.sinTel; render(); },
+  'tel-filtro': () => { ui.f.sinTel = !ui.f.sinTel; if (ui.f.sinTel) { ui.f.crm = ''; ui.q.clientes = ''; } render(); },
   'res-wa': el => { const x = resenaItems().find(y => y.col === el.dataset.col && y.id === el.dataset.id); if (!x || !x.tel) return;
     window.open(`https://wa.me/${waNumber(x.tel)}?text=${encodeURIComponent(`Hola ${x.nombre}, te escribo de ${brDatos().empresa}. ¡Gracias por tu compra! ¿Nos ayudas con una reseña en Google? Toma un minuto y nos sirve muchísimo: ${RESENA_URL}\n\nY si algo no quedó como esperabas, dímelo por aquí y lo revisamos.`)}`, '_blank', 'noopener');
     upsert(x.col, { id: x.id, resena: { fecha: today(), como: 'pedida' } }); toast('Marcada como pedida. Si no la enviaste, regrésala a la lista.', 'ok', 5000); },
