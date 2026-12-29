@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.21.0';
+const APP_VERSION = '1.22.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -703,6 +703,7 @@ const NAV = [
   { id:'compras', label:'Compras', icon:'shopping-cart', group:'Operación' },
   { id:'finanzas', label:'Finanzas', icon:'wallet', group:'Operación' },
   { id:'metas', label:'Metas y reporte', icon:'target', group:'Operación' },
+  { id:'costos', label:'Costos y equipo', icon:'users-round', group:'Operación' },
   { id:'contabilidad', label:'Contabilidad y facturas', icon:'calculator', group:'Operación' },
   { id:'agenda', label:'Agenda', icon:'calendar-days', group:'Operación' },
   { id:'correo', label:'Bandeja de correo', icon:'mail', group:'Comercial' },
@@ -6727,7 +6728,7 @@ PAGES.metas = () => {
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <div class="flex items-center gap-1"><button class="btn btn-sm" data-act="meta-mes" data-n="-1" aria-label="Mes anterior">${ic('chevron-left')}</button><div class="font-bold px-2 min-w-[150px] text-center">${monthLabel(ym)}</div><button class="btn btn-sm" data-act="meta-mes" data-n="1" aria-label="Mes siguiente">${ic('chevron-right')}</button></div>
       <div class="flex gap-2 flex-wrap"><button class="btn" data-act="meta-edit">${ic('target')}${a.meta ? 'Cambiar meta' : 'Definir meta'}</button><button class="btn btn-primary" data-act="meta-print">${ic('printer')}Reporte en PDF</button></div></div>
-    <section class="card" id="metaCard"><div class="flex items-end justify-between gap-3 flex-wrap mb-3"><div><div class="text-[12px] text-slate-500 font-semibold">Cobrado en el mes, con IVA</div><div class="text-3xl font-extrabold">${money(D.cobrado)}</div></div><div class="text-right"><div class="text-[12px] text-slate-500 font-semibold">Meta</div><div class="text-xl font-bold">${a.meta ? `${money(a.meta)} · ${a.pct}%` : 'Sin definir'}</div></div></div>${a.meta ? metaBarra(a) : ''}<div class="text-sm text-slate-600 mt-2">${metaTexto(a)}</div></section>
+    <section class="card" id="metaCard"><div class="flex items-end justify-between gap-3 flex-wrap mb-3"><div><div class="text-[12px] text-slate-500 font-semibold">Cobrado en el mes, con IVA</div><div class="text-3xl font-extrabold">${money(D.cobrado)}</div></div><div class="text-right"><div class="text-[12px] text-slate-500 font-semibold">Meta</div><div class="text-xl font-bold">${a.meta ? `${money(a.meta)} · ${a.pct}%` : 'Sin definir'}</div></div></div>${a.meta ? metaBarra(a) : ''}<div class="text-sm text-slate-600 mt-2">${metaTexto(a)}</div>${costosCalc().base ? `<a href="#/costos" class="text-sm underline inline-block mt-2">Mínimo para cubrir tus gastos: ${money(costosCalc().minimo)}</a>` : ''}</section>
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       ${kpiCard('Trabajos nuevos', D.trabajos, `${money(D.vendido)} con IVA · ${ant(P.trabajos, nu)}`, 'folder-kanban', '#2563eb')}
       ${kpiCard('Cotizaciones enviadas', D.cotizaciones, ant(P.cotizaciones, nu), 'file-text', '#7c3aed')}
@@ -6896,6 +6897,58 @@ Object.assign(H, {
   'maq-hist-del': el => { const m = getRec('maquinas', el.dataset.id), h = m && (m.historial || []).find(y => y.id === el.dataset.h); if (!h || !confirm(`¿Quitar "${h.texto}" del historial?${h.movId ? ' El gasto en Finanzas se conserva.' : ''}`)) return;
     upsert('maquinas', { id: m.id, historial: m.historial.filter(y => y.id !== h.id), tareas: (m.tareas || []).map(y => y.id === h.tareaId && y.ultimo === h.fecha ? { ...y, ultimo: h.antes || '' } : y) }); }
 });
+
+/* =====================================================================
+   COSTOS Y EQUIPO (v1.22.0) · cuánto hay que cobrar al mes para cubrir todo y cuándo alcanza para contratar.
+   settings.costos = { material %, sueldo, fijos:[{id,n,monto,cada}], puestos:[{id,n,sueldo,carga,plazo,estado}] }
+   ===================================================================== */
+const COSTO_CADA = { 1: 'Cada mes', 2: 'Cada 2 meses', 3: 'Cada 3 meses', 12: 'Cada año' }, PLAZOS = ['Corto plazo', 'Mediano plazo', 'Largo plazo'];
+const costosCfg = () => { const c = db.settings.costos || {}; return { material: c.material == null ? 25 : num(c.material), sueldo: num(c.sueldo), fijos: c.fijos || [], puestos: c.puestos || [] }; };
+const costosGuardar = patch => updateSettings({ costos: { ...costosCfg(), ...patch } });
+const puestoCosto = p => num(p.sueldo) * (1 + num(p.carga) / 100);
+function costosCalc() {
+  const c = costosCfg(), fijos = c.fijos.reduce((s, x) => s + num(x.monto) / (num(x.cada) || 1), 0), equipo = c.puestos.filter(p => p.estado === 'Contratado').reduce((s, p) => s + puestoCosto(p), 0);
+  const iva = 1 + num(db.settings.iva) / 100, mat = Math.min(90, Math.max(0, c.material)) / 100, base = fijos + c.sueldo + equipo;
+  const cobrar = gasto => gasto / (1 - mat) * iva, queda = cobrado => cobrado / iva * (1 - mat) - base;
+  const ym = today().slice(0, 7), meses = [1, 2, 3].map(n => mesDatos(mesMas(ym, -n)).cobrado).filter(x => x > 0), prom = meses.length ? meses.reduce((a, b) => a + b, 0) / meses.length : 0;
+  let acum = base; const plan = c.puestos.filter(p => p.estado !== 'Contratado').sort((a, b) => PLAZOS.indexOf(a.plazo) - PLAZOS.indexOf(b.plazo)).map(p => { acum += puestoCosto(p); return { ...p, costo: puestoCosto(p), cobrar: num(p.sueldo) > 0 ? cobrar(acum) : 0 }; });
+  return { c, fijos, equipo, base, minimo: cobrar(base), cobrar, queda, prom, nMeses: meses.length, plan };
+}
+PAGES.costos = () => {
+  const K = costosCalc(), c = K.c, ym = today().slice(0, 7), meta = metaDe(ym) || metaDe(mesMas(ym, 1)), q = K.queda(meta), listo = K.base > 0;
+  const linea = (t, v, extra = '') => `<div class="flex justify-between gap-3 py-2 text-sm border-b border-slate-100"><span>${t}</span><span class="font-semibold whitespace-nowrap">${v}${extra}</span></div>`;
+  const pu = p => `<button class="w-full text-left px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4" data-act="puesto" data-id="${p.id}" data-puesto="${p.id}"><span class="flex-1 min-w-0"><span class="block font-semibold text-sm">${esc(p.n)}</span><span class="block text-[12px] text-slate-500">${esc(p.estado === 'Contratado' ? 'Contratado' : p.plazo)}${num(p.sueldo) ? ` · sueldo ${money(p.sueldo)} · te cuesta ${money(puestoCosto(p))} al mes` : ' · falta poner el sueldo'}</span></span>${p.cobrar ? `<span class="text-sm sm:text-right"><b>Cobrar ${money(p.cobrar)}</b><span class="block text-[12px] ${K.prom >= p.cobrar ? 'text-green-700' : 'text-amber-700'}">${!K.prom ? 'Sin cobros para comparar' : K.prom >= p.cobrar ? 'Tu promedio alcanza' : `Faltan ${money(p.cobrar - K.prom)} al mes`}</span></span>` : ''}</button>`;
+  return `<div class="space-y-4">${bannerConnect()}
+    <section class="card" id="costosMin">${listo ? `<div class="flex items-end justify-between gap-4 flex-wrap"><div><div class="text-[12px] text-slate-500 font-semibold">Mínimo a cobrar al mes, con IVA</div><div class="text-3xl font-extrabold">${money(K.minimo)}</div></div><div class="text-sm sm:text-right"><div>Meta: <b>${meta ? money(meta) : 'sin definir'}</b></div><div>Promedio cobrado${K.nMeses ? ` (${K.nMeses} mes${K.nMeses === 1 ? '' : 'es'})` : ''}: <b>${K.prom ? money(K.prom) : 'sin datos'}</b></div></div></div>
+      <p class="text-sm mt-3">${meta ? q >= 0 ? `Si llegas a tu meta, cubres todo y quedan <b>${money(q)}</b> antes de impuestos sobre tu ganancia.` : `Tu meta no alcanza: faltarían <b>${money(-q)}</b> para cubrir todo.` : 'Define tu meta en Metas y reporte para comparar.'}</p>` : '<h2 class="font-bold text-lg">Cuánto necesitas cobrar</h2><p class="text-sm mt-1">Agrega tus gastos fijos y lo que tú necesitas ganar. La app calcula el mínimo a cobrar al mes.</p>'}
+      <p class="text-[12px] text-slate-500 mt-2">Supone que cobras con IVA y que el material es ${c.material}% de la venta sin IVA. No incluye ISR ni compras de equipo. Confírmalo con tu contador.</p></section>
+    <div class="grid lg:grid-cols-2 gap-4 items-start">
+      <section class="card"><div class="flex items-center justify-between gap-2 mb-2"><h2 class="font-bold">Gastos de cada mes</h2><button class="btn btn-sm" data-act="costo-fijo">${ic('plus')}Agregar gasto</button></div>
+        ${c.fijos.map(x => `<button class="w-full text-left" data-act="costo-fijo" data-id="${x.id}">${linea(`${esc(x.n)}${num(x.cada) > 1 ? ` <span class="text-slate-500">(${money(x.monto)} ${COSTO_CADA[x.cada].toLowerCase()})</span>` : ''}`, money(num(x.monto) / num(x.cada)))}</button>`).join('')}
+        ${linea('Lo que tú necesitas ganar', money(c.sueldo))}${K.equipo ? linea('Equipo contratado', money(K.equipo)) : ''}${linea('<b>Total</b>', money(K.base))}
+        <button class="btn btn-sm mt-3" data-act="costo-base">${ic('pencil')}Cambiar tu sueldo y el material</button></section>
+      <section class="card !p-0 overflow-hidden"><div class="flex items-center justify-between gap-2 px-4 pt-4 pb-2"><h2 class="font-bold">Equipo</h2><button class="btn btn-sm" data-act="puesto">${ic('plus')}Agregar puesto</button></div>
+        <p class="px-4 pb-3 text-[12px] text-slate-500">Cada cantidad incluye a los puestos anteriores de la lista.</p><div class="divide-y divide-slate-100 border-t border-slate-100">${c.puestos.filter(p => p.estado === 'Contratado').map(pu).join('')}${K.plan.map(pu).join('') || (c.puestos.length ? '' : '<div class="px-4 py-4 text-sm text-slate-500">Agrega los puestos que te gustaría contratar y verás cuánto tendrías que cobrar.</div>')}</div></section>
+    </div></div>`;
+};
+function openCostoFijo(id) {
+  const x = costosCfg().fijos.find(y => y.id === id);
+  openForm({ title: x ? 'Editar gasto' : 'Agregar gasto fijo', data: x || { cada: 1 }, fields: [{ k: 'n', label: 'Gasto', req: true, full: true, ph: 'Renta' }, { k: 'monto', label: 'Cuánto pagas', type: 'money', req: true }, { k: 'cada', label: 'Cada cuánto', type: 'select', options: Object.entries(COSTO_CADA).map(([v, l]) => ({ v, l })) }],
+    onDelete: x ? () => { if (confirm(`¿Quitar "${x.n}"?`)) { costosGuardar({ fijos: costosCfg().fijos.filter(y => y.id !== id) }); closeModal(); } } : null,
+    onSave: v => { if (!(num(v.monto) > 0)) { toast('Escribe una cantidad mayor a cero', 'error'); return; } const n = { n: v.n, monto: num(v.monto), cada: num(v.cada) || 1 }, L = costosCfg().fijos; costosGuardar({ fijos: x ? L.map(y => y.id === id ? { ...y, ...n } : y) : [...L, { id: uid(), ...n }] }); closeModal(); toast('Gasto guardado', 'ok'); } });
+}
+function openCostoBase() {
+  const c = costosCfg();
+  openForm({ title: 'Tu sueldo y el material', data: c, fields: [{ k: 'sueldo', label: 'Lo que tú necesitas ganar al mes', type: 'money', min: 0 }, { k: 'material', label: 'Material, % de la venta sin IVA', type: 'percent', min: 0, max: 90, hint: 'Material, consumibles y envíos. Compáralo con tus gastos registrados.' }],
+    onSave: v => { if (num(v.sueldo) < 0 || num(v.material) < 0 || num(v.material) > 90) { toast('El material debe ir de 0 a 90%', 'error'); return; } costosGuardar({ sueldo: num(v.sueldo), material: num(v.material) }); closeModal(); toast('Guardado', 'ok'); } });
+}
+function openPuesto(id) {
+  const x = costosCfg().puestos.find(y => y.id === id);
+  openForm({ title: x ? 'Editar puesto' : 'Agregar puesto', data: x || { plazo: PLAZOS[0], estado: 'Por contratar', carga: 30 }, fields: [{ k: 'n', label: 'Puesto', req: true, full: true, ph: 'Ayudante general' }, { k: 'sueldo', label: 'Sueldo al mes', type: 'money', min: 0 }, { k: 'carga', label: 'Costo adicional, %', type: 'percent', min: 0, hint: 'IMSS, Infonavit, aguinaldo y vacaciones. 30% es un estimado; pide el dato a tu contador.' }, { k: 'plazo', label: 'Cuándo', type: 'select', options: PLAZOS }, { k: 'estado', label: 'Estado', type: 'select', options: ['Por contratar', 'Contratado'] }],
+    onDelete: x ? () => { if (confirm(`¿Quitar "${x.n}"?`)) { costosGuardar({ puestos: costosCfg().puestos.filter(y => y.id !== id) }); closeModal(); } } : null,
+    onSave: v => { if (num(v.sueldo) < 0 || num(v.carga) < 0 || num(v.carga) > 200) { toast('Revisa el sueldo y el costo adicional', 'error'); return; } const n = { n: v.n, sueldo: num(v.sueldo), carga: num(v.carga), plazo: v.plazo, estado: v.estado }, L = costosCfg().puestos; costosGuardar({ puestos: x ? L.map(y => y.id === id ? { ...y, ...n } : y) : [...L, { id: uid(), ...n }] }); closeModal(); toast('Puesto guardado', 'ok'); } });
+}
+Object.assign(H, { 'costo-fijo': el => openCostoFijo(el.dataset.id), 'costo-base': () => openCostoBase(), 'puesto': el => openPuesto(el.dataset.id) });
 </script>
 </body>
 </html>
