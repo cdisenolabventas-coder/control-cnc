@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.16.1';
+const APP_VERSION = '1.17.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -206,7 +206,7 @@ function deviceLabel() { const ua = navigator.userAgent; if (/iPhone|Android.+Mo
 /* --------------------------- Base de datos --------------------------- */
 function defaultSettings() {
   return { updatedAt:0, empresa:'CNC Manufacturing MX', usuario:'Juan Carlos', iva:16, margen:45, whatsapp:'',
-    tarifas:{ router:450, laser:12, impresion3d:60, manoObra:120 } };
+    tarifas:{ router:450, laser:12, impresion3d:60, manoObra:120, preparacion:150, minLaser:150, minRouter:250 } };
 }
 function emptyDB() { return { schema:1, app:'centro-control-cnc-mx', collections:Object.fromEntries(COLLECTIONS.map(c => [c, []])), settings:defaultSettings(), updatedAt:0, lastWriter:null }; }
 function normalizeDB(d) {
@@ -1107,9 +1107,9 @@ PAGES.catalogo = () => {
   const items = list('catalogo').filter(i => (!ui.f.cat || i.tipo === ui.f.cat) && matchQ('catalogo', i.nombre, i.sku || '', i.proveedor || '')).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
   const t = db.settings.tarifas;
   return `<div class="space-y-4">
-    <div class="card"><div class="flex items-center justify-between gap-2 flex-wrap mb-3"><div><div class="font-bold">Tarifas de máquina y mano de obra</div><div class="text-[12px] text-slate-500">Se usan en el cotizador rápido de Ventas.</div></div><button class="btn btn-sm" data-act="edit-tarifas">${ic('pencil')}Editar tarifas</button></div>
-      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
-        ${[['Router CNC', money2(t.router) + ' /h'], ['Láser CO₂', money2(t.laser) + ' /min'], ['Impresión 3D', money2(t.impresion3d) + ' /h'], ['Mano de obra', money2(t.manoObra) + ' /h'], ['Margen objetivo', num(db.settings.margen) + '%']].map(([l, v]) => `<div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">${l}</div><div class="font-bold">${v}</div></div>`).join('')}
+    <div class="card"><div class="flex items-center justify-between gap-2 flex-wrap mb-3"><div><div class="font-bold">Tarifas de máquina y mano de obra</div><div class="text-[12px] text-slate-500">Lo que cobras, sin IVA. Se usan en el cotizador rápido de cada cotización.</div></div><div class="flex gap-2 flex-wrap"><button class="btn btn-sm btn-primary" data-act="mat-open">${ic('layers')}Precios de material</button><button class="btn btn-sm" data-act="edit-tarifas">${ic('pencil')}Editar tarifas</button></div></div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+        ${[['Router CNC', money2(t.router) + ' /h'], ['Láser CO₂', money2(t.laser) + ' /min'], ['Impresión 3D', money2(t.impresion3d) + ' /h'], ['Mano de obra', money2(t.manoObra) + ' /h'], ['Mínimo láser', num(t.minLaser) ? money2(t.minLaser) : 'Sin definir'], ['Mínimo router', num(t.minRouter) ? money2(t.minRouter) : 'Sin definir'], ['Archivo o diseño', num(t.preparacion) ? money2(t.preparacion) : 'Sin definir'], ['Margen sobre material', num(db.settings.margen) + '%']].map(([l, v]) => `<div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">${l}</div><div class="font-bold">${v}</div></div>`).join('')}
       </div></div>
     <div class="flex flex-wrap gap-2 items-center">${searchBox('catalogo', 'Buscar material, producto o SKU…')}${selectFilter('cat', 'Tipo', CAT_TIPOS)}<button class="btn btn-primary" data-act="new-catalogo">${ic('plus')}Nuevo artículo</button></div>
     <div class="card !p-0 overflow-hidden">${items.length ? `<div class="scroll-x"><table class="tbl"><thead><tr><th>Artículo</th><th>Tipo</th><th class="text-right">Costo</th><th class="text-right">Precio</th><th class="text-right">Margen</th></tr></thead><tbody>
@@ -1178,7 +1178,7 @@ function openModal(inner, size = 'lg') {
   document.body.style.overflow = 'hidden';
   icons();
   const first = $('#modalRoot .modal-body input:not([type=hidden]):not([type=checkbox]), #modalRoot .modal-body select, #modalRoot .modal-body textarea');
-  if (first && window.matchMedia('(min-width:1024px)').matches) setTimeout(() => first.focus(), 50);
+  if (first && window.matchMedia('(min-width:1024px)').matches) setTimeout(() => { if (!first.closest('.modal-panel').contains(document.activeElement)) first.focus(); }, 50);
 }
 function closeModal() { $('#modalRoot').innerHTML = ''; document.body.style.overflow = ''; formCtx = null; ui.openExp = null; ui.openHJ = null; ui.modalDirty = false; draftClear(); }
 const modalOpen = () => !!$('#modalRoot').innerHTML;
@@ -1245,35 +1245,27 @@ function itemRowHTML(it = {}) {
   return `<div class="item-row grid grid-cols-12 gap-2 items-center"><input class="inp col-span-12 sm:col-span-6" data-it="desc" placeholder="Descripción" value="${esc(it.desc || '')}"><input class="inp col-span-3 sm:col-span-2" data-it="cant" type="number" step="any" inputmode="decimal" placeholder="Cant." value="${esc(it.cant ?? 1)}"><input class="inp col-span-6 sm:col-span-3" data-it="pu" type="number" step="0.01" inputmode="decimal" placeholder="P. unitario" value="${esc(it.pu ?? '')}"><button type="button" class="btn btn-ghost btn-sm col-span-3 sm:col-span-1 text-red-600" data-act="item-del" aria-label="Quitar partida">${ic('trash-2')}</button></div>`;
 }
 function itemsEditor(items) {
-  const t = db.settings.tarifas;
   return `<div class="rounded-xl border border-slate-200 p-3 space-y-2" id="itemsBox">
     <div class="flex items-center justify-between"><div class="font-semibold text-sm">Partidas</div><button type="button" class="btn btn-sm" data-act="item-add">${ic('plus')}Agregar partida</button></div>
     <div id="itemsRows" class="space-y-2">${(items.length ? items : [{}]).map(itemRowHTML).join('')}</div>
     <div class="flex justify-end gap-4 text-sm pt-2 border-t border-slate-100" id="itemsTotals"></div>
-    <details class="rounded-xl bg-slate-50 p-3"><summary class="cursor-pointer font-semibold text-sm">${ic('calculator', 'w-4 h-4 inline')} Cotizador rápido (costo de fabricación → precio sugerido)</summary>
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3" id="calcBox">
-        ${[['c_mat', 'Material $', ''], ['c_router', `Router (h) · ${money(t.router)}/h`, ''], ['c_laser', `Láser (min) · ${money(t.laser)}/min`, ''], ['c_3d', `Impresión 3D (h) · ${money(t.impresion3d)}/h`, ''], ['c_mo', `Mano de obra (h) · ${money(t.manoObra)}/h`, ''], ['c_ext', 'Herrajes, acabado, empaque $', ''], ['c_qty', 'Piezas', '1'], ['c_merma', 'Merma %', '10'], ['c_margen', 'Margen %', String(num(db.settings.margen))]].map(([k, l, d]) => `<label class="block"><span class="lbl">${l}</span><input class="inp" data-calc="${k}" type="number" step="any" inputmode="decimal" value="${d}"></label>`).join('')}
-      </div>
-      <div class="mt-3 text-sm flex flex-wrap items-center gap-3" id="calcOut"></div>
+    <details class="rounded-xl bg-slate-50 p-3"><summary class="cursor-pointer font-semibold text-sm">${ic('calculator', 'w-4 h-4 inline')} Cotizador rápido (medidas y tiempo → precio sugerido)</summary>
+      ${calcBoxHTML()}
+      <div class="mt-3 text-sm" id="calcOut"></div>
     </details>
   </div>`;
 }
 function calcQuick() {
   const box = $('#calcBox'); if (!box) return null;
-  const g = k => num((box.querySelector(`[data-calc="${k}"]`) || {}).value);
-  const t = db.settings.tarifas;
-  const qty = Math.max(1, g('c_qty'));
-  const mat = g('c_mat') * (1 + g('c_merma') / 100);
-  const maq = g('c_router') * num(t.router) + g('c_laser') * num(t.laser) + g('c_3d') * num(t.impresion3d);
-  const mo = g('c_mo') * num(t.manoObra);
-  const costo = mat + maq + mo + g('c_ext');
-  const margen = Math.min(95, Math.max(0, g('c_margen')));
-  const precio = costo / (1 - margen / 100);
-  const out = { costo, precio, qty, unit: precio / qty, unitCost: costo / qty };
-  const el = $('#calcOut');
-  if (el) el.innerHTML = `<span>Costo total: <b>${money2(costo)}</b></span><span>Precio sugerido: <b class="text-brand-700">${money2(precio)}</b></span><span>Por pieza: <b>${money2(out.unit)}</b></span><button type="button" class="btn btn-sm btn-primary" data-act="calc-apply">${ic('plus')}Agregar como partida</button>`;
+  const el = k => box.querySelector(`[data-calc="${k}"]`), g = k => el(k).value;
+  const material = getRec('catalogo', g('c_matid')), modo = !material ? 'mano' : material.unidad === 'pie tablón' ? 'pie' : material.unidad;
+  box.querySelectorAll('[data-cu]').forEach(x => { x.style.display = x.dataset.cu.split(' ').includes(modo) ? '' : 'none'; });
+  const r = cotizarServicio({ material, mat: g('c_mat'), a: g('c_ancho'), l: g('c_largo'), grueso: g('c_grueso'), gramos: g('c_gramos'), completas: el('c_completas').checked, qty: g('c_qty'), router: g('c_router'), laser: g('c_laser'), i3d: g('c_3d'), mo: g('c_mo'), ext: g('c_ext'), prep: g('c_prep'), merma: g('c_merma'), margen: g('c_margen') });
+  const out = $('#calcOut');
+  if (out) out.innerHTML = `${r.falta ? `<div class="text-amber-700 font-semibold mb-2">${esc(r.falta)}</div>` : ''}${r.rows.map(([l, v, n]) => `<div class="flex justify-between gap-3 py-1 border-b border-slate-200"><span>${l}${n ? ` <span class="text-slate-500 text-[12px]">${esc(n)}</span>` : ''}</span><span>${money2(v)}</span></div>`).join('')}
+    <div class="flex flex-wrap items-center gap-3 mt-2"><span>Precio sugerido, más IVA: <b class="text-brand-700">${money2(r.precio)}</b></span><span>Por pieza: <b>${money2(r.unit)}</b></span><button type="button" class="btn btn-sm btn-primary" data-act="calc-apply">${ic('plus')}Agregar como partida</button></div>`;
   icons();
-  return out;
+  return r;
 }
 function updateItemsTotals() {
   const box = $('#itemsTotals'); if (!box) return;
@@ -1753,8 +1745,9 @@ function openEmpresaForm() {
 }
 function openTarifasForm() {
   const t = db.settings.tarifas;
-  openForm({ title:'Tarifas de máquina', sub:'Costo interno (depreciación, energía, herramienta, operador)', data: { ...t, margen: db.settings.margen },
-    fields: [ { k:'router', label:'Router CNC ($/hora)', type:'money' }, { k:'laser', label:'Láser CO₂ ($/minuto)', type:'money' }, { k:'impresion3d', label:'Impresión 3D ($/hora)', type:'money' }, { k:'manoObra', label:'Mano de obra ($/hora)', type:'money' }, { k:'margen', label:'Margen objetivo %', type:'percent' } ],
+  openForm({ title:'Tarifas de servicios', sub:'Lo que le cobras al cliente, sin IVA', data: { ...t, margen: db.settings.margen },
+    fields: [ { k:'router', label:'Router CNC ($/hora)', type:'money' }, { k:'laser', label:'Láser CO₂ ($/minuto)', type:'money' }, { k:'impresion3d', label:'Impresión 3D ($/hora)', type:'money' }, { k:'manoObra', label:'Mano de obra ($/hora)', type:'money' }, { k:'margen', label:'Margen sobre material %', type:'percent' },
+      { k:'minLaser', label:'Cobro mínimo por trabajo de láser', type:'money' }, { k:'minRouter', label:'Cobro mínimo por trabajo de router', type:'money' }, { k:'preparacion', label:'Preparar archivo o diseño', type:'money' } ],
     onSave: v => { const { margen, ...tar } = v; updateSettings({ tarifas: { ...db.settings.tarifas, ...tar }, margen }); closeModal(); toast('Tarifas guardadas', 'ok'); } });
 }
 
@@ -1892,7 +1885,7 @@ const H = {
   'form-delete': () => formCtx && formCtx.onDelete && formCtx.onDelete(),
   'item-add': () => { $('#itemsRows').insertAdjacentHTML('beforeend', itemRowHTML({ cant:1 })); icons(); const r = $$('#itemsRows .item-row').pop(); r && r.querySelector('[data-it=desc]').focus(); updateItemsTotals(); },
   'item-del': el => { const rows = $$('#itemsRows .item-row'); if (rows.length > 1) el.closest('.item-row').remove(); else rows[0].querySelectorAll('input').forEach(i => i.value = ''); updateItemsTotals(); },
-  'calc-apply': () => { const r = calcQuick(); if (!r || r.costo <= 0) { toast('Captura costos en el cotizador', 'error'); return; } const concept = ($('#fld_concepto') && $('#fld_concepto').value.trim()) || 'Fabricación'; const rows = $$('#itemsRows .item-row'); const emptyRow = rows.find(x => !x.querySelector('[data-it=desc]').value && !x.querySelector('[data-it=pu]').value); if (!emptyRow) { $('#itemsRows').insertAdjacentHTML('beforeend', itemRowHTML()); icons(); } const row = emptyRow || $$('#itemsRows .item-row').pop(); row.querySelector('[data-it=desc]').value = concept; row.querySelector('[data-it=cant]').value = r.qty; row.querySelector('[data-it=pu]').value = r.unit.toFixed(2); updateItemsTotals(); toast('Partida agregada con el precio sugerido', 'ok'); },
+  'calc-apply': () => { const r = calcQuick(); if (!r || r.precio <= 0) { toast('Captura medidas o tiempo en el cotizador', 'error'); return; } if (r.falta) { toast(r.falta, 'error', 5000); return; } const concept = ($('#fld_concepto') && $('#fld_concepto').value.trim()) || 'Fabricación'; const rows = $$('#itemsRows .item-row'); const emptyRow = rows.find(x => !x.querySelector('[data-it=desc]').value && !x.querySelector('[data-it=pu]').value); if (!emptyRow) { $('#itemsRows').insertAdjacentHTML('beforeend', itemRowHTML()); icons(); } const row = emptyRow || $$('#itemsRows .item-row').pop(); row.querySelector('[data-it=desc]').value = concept; row.querySelector('[data-it=cant]').value = r.qty; row.querySelector('[data-it=pu]').value = r.unit.toFixed(2); updateItemsTotals(); toast('Partida agregada con el precio sugerido', 'ok'); },
 
   'new-proyecto': el => openProyectoForm(null, el.dataset.cid ? { clienteId: el.dataset.cid } : {}),
   'edit-proyecto': el => openProyectoForm(el.dataset.id),
@@ -6492,6 +6485,92 @@ Object.assign(H, {
   'seg-regresar': el => { const r = getRec(el.dataset.col, el.dataset.id); if (r) upsert(el.dataset.col, { id: r.id, seguimiento: { ...(r.seguimiento || {}), hasta: '' } }); },
   'seg-perdida': el => { const c = getRec('cotizaciones', el.dataset.id); if (!c || !confirm(`¿Marcar la cotización ${c.folio} como no vendida? Queda guardada como "Rechazada".`)) return; upsert('cotizaciones', { id: c.id, estado: 'Rechazada' }); toast('Cotización marcada como no vendida', 'ok'); },
   'seg-pago': el => { const x = segBuscar(el); if (!x) return; const p = getRec('proyectos', x.id); openMovForm(null, { tipo: 'ingreso', proyectoId: x.id, categoria: x.tipo === 'anticipo' ? 'Anticipo' : 'Pago de proyecto', monto: Math.round(x.monto * 100) / 100, clienteId: (p && p.clienteId) || '' }); }
+});
+
+/* =====================================================================
+   COTIZADOR DE SERVICIOS (v1.17.0) · las tarifas son PRECIO DE VENTA (sin IVA):
+   el margen solo se aplica al material y a los extras.
+   Los materiales son artículos del catálogo tipo "Material" con costo sin IVA.
+   ===================================================================== */
+const MAT_UNIDADES = ['hoja', 'pie tablón', 'kg'];
+const MAT_SUGERIDOS = [...[3, 6, 9, 12, 15, 18].map(n => [`MDF ${n} mm`, 'hoja', 122, 244]), ...[3, 5, 9, 15, 18].map(n => [`Triplay de pino ${n} mm`, 'hoja', 122, 244]), ['Acrílico 3 mm', 'hoja', '', ''], ['Acrílico 6 mm', 'hoja', '', ''], ...['Parota', 'Encino', 'Nogal'].map(n => [n, 'pie tablón', '', '']), ...['PLA', 'PETG', 'ABS', 'ASA'].map(n => [`Filamento ${n}`, 'kg', '', ''])];
+const matListos = () => list('catalogo').filter(i => i.tipo === 'Material' && MAT_UNIDADES.includes(i.unidad) && num(i.costo) > 0 && (i.unidad !== 'hoja' || (num(i.hojaAncho) > 0 && num(i.hojaLargo) > 0))).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
+const CORTE_CM = 0.6; /* separación entre piezas */
+function matCaben(W, H, a, l) {
+  const n = (x, y) => Math.max(0, Math.floor((W + CORTE_CM + 1e-9) / (x + CORTE_CM))) * Math.max(0, Math.floor((H + CORTE_CM + 1e-9) / (y + CORTE_CM)));
+  return a > 0 && l > 0 ? Math.max(n(a, l), n(l, a)) : 0;
+}
+function matCosto(m, { a, l, grueso, gramos, qty, merma, completas }) {
+  const c = num(m.costo), f = 1 + merma / 100;
+  if (m.unidad === 'hoja') {
+    if (!(a > 0 && l > 0)) return { falta: 'Escribe ancho y largo de la pieza.' };
+    const por = matCaben(num(m.hojaAncho), num(m.hojaLargo), a, l);
+    if (!por) return { falta: `La pieza no cabe en la hoja de ${num(m.hojaAncho)} × ${num(m.hojaLargo)} cm.` };
+    const hojas = Math.ceil(qty / por);
+    return { costo: completas ? hojas * c : Math.min(qty / por * f, Math.max(hojas, qty / por)) * c, nota: `Caben ${por} por hoja · ${hojas === 1 ? 'se necesita 1 hoja' : `se necesitan ${hojas} hojas`}` };
+  }
+  if (m.unidad === 'pie tablón') {
+    if (!(a > 0 && l > 0 && grueso > 0)) return { falta: 'Escribe ancho, largo y grueso de la pieza.' };
+    const pt = a * l * grueso / 2359.737 * qty * f; return { costo: pt * c, nota: `${pt.toFixed(2)} pies tablón con merma` };
+  }
+  if (!(gramos > 0)) return { falta: 'Escribe los gramos por pieza (los da el programa de impresión).' };
+  const kg = gramos / 1000 * qty * f; return { costo: kg * c, nota: `${(kg * 1000).toFixed(0)} g con merma` };
+}
+function cotizarServicio(d, t = db.settings.tarifas) {
+  const qty = Math.max(1, num(d.qty)), merma = Math.max(0, num(d.merma)), margen = Math.min(95, Math.max(0, num(d.margen)));
+  const m = d.material ? (matCosto(d.material, { a: num(d.a), l: num(d.l), grueso: num(d.grueso), gramos: num(d.gramos), qty, merma, completas: d.completas })) : { costo: num(d.mat) * (1 + merma / 100) };
+  const cargo = (uso, tarifa, min) => num(uso) > 0 ? Math.max(num(uso) * num(tarifa), num(min)) : 0;
+  const enMin = (uso, tarifa, min) => num(uso) > 0 && num(uso) * num(tarifa) < num(min);
+  const vm = x => x / (1 - margen / 100), costoMat = num(m.costo), ext = num(d.ext);
+  const rows = [['Material', vm(costoMat), m.nota || ''], ['Router CNC', cargo(d.router, t.router, t.minRouter), enMin(d.router, t.router, t.minRouter) ? 'cobro mínimo' : ''], ['Láser', cargo(d.laser, t.laser, t.minLaser), enMin(d.laser, t.laser, t.minLaser) ? 'cobro mínimo' : ''],
+    ['Impresión 3D', cargo(d.i3d, t.impresion3d), ''], ['Mano de obra', cargo(d.mo, t.manoObra), ''], ['Herrajes, acabado, empaque', vm(ext), ''], ['Archivo o diseño', num(d.prep), '']].filter(r => r[1] > 0);
+  const precio = rows.reduce((s, r) => s + r[1], 0);
+  return { precio, qty, unit: precio / qty, rows, falta: m.falta || '', gastoMat: costoMat + ext };
+}
+function calcBoxHTML() {
+  const t = db.settings.tarifas, ms = matListos();
+  const c = ([k, l, d, u]) => `<label class="block" ${u ? `data-cu="${u}"` : ''}><span class="lbl">${l}</span><input class="inp" data-calc="${k}" type="number" min="0" step="any" inputmode="decimal" value="${d}"></label>`;
+  return `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3" id="calcBox">
+    <label class="block col-span-2"><span class="lbl">Material</span><select class="inp" data-calc="c_matid"><option value="">Lo escribo a mano o lo pone el cliente</option>${ms.map(m => `<option value="${m.id}">${esc(m.nombre)} · ${money2(m.costo)}/${esc(m.unidad)}</option>`).join('')}</select></label>
+    ${c(['c_qty', 'Piezas', '1'])}
+    ${[['c_mat', 'Costo del material $', '', 'mano'], ['c_ancho', 'Ancho de la pieza (cm)', '', 'hoja pie'], ['c_largo', 'Largo de la pieza (cm)', '', 'hoja pie'], ['c_grueso', 'Grueso (cm)', '', 'pie'], ['c_gramos', 'Gramos por pieza', '', 'kg'],
+      ['c_laser', `Láser, minutos en total · ${money(t.laser)}/min`, ''], ['c_router', `Router, horas en total · ${money(t.router)}/h`, ''], ['c_3d', `Impresión 3D, horas en total · ${money(t.impresion3d)}/h`, ''], ['c_mo', `Mano de obra, horas · ${money(t.manoObra)}/h`, ''],
+      ['c_ext', 'Herrajes, acabado, empaque $', ''], ['c_prep', 'Preparar archivo o diseño $', ''], ['c_merma', 'Merma %', '10'], ['c_margen', 'Margen sobre material %', String(num(db.settings.margen))]].map(c).join('')}
+    <label class="flex items-center gap-2 text-sm col-span-2 sm:col-span-3" data-cu="hoja"><input type="checkbox" class="w-4 h-4 accent-orange-500" data-calc="c_completas">Cobrar hojas completas</label>
+  </div>
+  ${num(t.preparacion) > 0 ? `<button type="button" class="btn btn-sm mt-2" data-act="calc-prep">${ic('plus')}Agregar archivo o diseño · ${money(t.preparacion)}</button>` : ''}
+  ${ms.length ? '' : '<div class="text-[12px] text-slate-500 mt-2">Para que el material se calcule solo, captura tus precios en Catálogo maestro → Precios de material.</div>'}`;
+}
+function openMateriales() {
+  formCtx = null; const mios = list('catalogo').filter(i => i.tipo === 'Material').sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
+  const ya = new Set(mios.map(i => i.nombre.toLowerCase().trim()));
+  const filas = [...mios.map(i => ({ id: i.id, n: i.nombre, u: i.unidad, a: i.hojaAncho || '', l: i.hojaLargo || '', c: i.costo || '' })), ...MAT_SUGERIDOS.filter(s => !ya.has(s[0].toLowerCase())).map(([n, u, a, l]) => ({ id: '', n, u, a, l, c: '' }))];
+  openModal(`${modalHead('Precios de material', 'Lo que te cuesta, sin IVA. Llena solo lo que uses: lo que dejes sin precio no se guarda.')}
+    <div class="modal-body space-y-3"><div id="matRows" class="space-y-3">${filas.map(matFila).join('')}</div>
+      <button type="button" class="btn btn-sm" data-act="mat-add">${ic('plus')}Agregar otro material</button></div>
+    <div class="modal-foot"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn btn-primary" data-act="mat-save">${ic('check')}Guardar precios</button></div>`, 'xl');
+  icons();
+}
+function matFila(f = {}) {
+  const us = MAT_UNIDADES.includes(f.u) || !f.u ? MAT_UNIDADES : [...MAT_UNIDADES, f.u];
+  const i = (k, l, v, t = 'number') => `<label class="block"><span class="lbl">${l}</span><input class="inp" data-m="${k}" ${t === 'number' ? 'type="number" min="0" step="any" inputmode="decimal"' : ''} value="${esc(v ?? '')}"></label>`;
+  return `<div class="mat-row grid grid-cols-2 sm:grid-cols-6 gap-2 pb-3 border-b border-slate-100" data-id="${f.id || ''}"><div class="col-span-2">${i('n', 'Material', f.n, 'text')}</div><label class="block"><span class="lbl">Se compra por</span><select class="inp" data-m="u">${us.map(u => `<option ${u === f.u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>${i('c', 'Costo sin IVA $', f.c)}${i('a', 'Hoja: ancho cm', f.a)}${i('l', 'Hoja: largo cm', f.l)}</div>`;
+}
+function guardarMateriales() {
+  const rows = $$('#matRows .mat-row').map(r => { const g = k => r.querySelector(`[data-m=${k}]`).value.trim(); return { id: r.dataset.id, nombre: g('n'), unidad: g('u'), costo: num(g('c')), hojaAncho: num(g('a')) || '', hojaLargo: num(g('l')) || '' }; });
+  const sinNombre = rows.find(r => r.costo > 0 && !r.nombre); if (sinNombre) { toast('Hay un precio sin nombre de material', 'error'); return; }
+  const sinMedida = rows.find(r => r.costo > 0 && r.unidad === 'hoja' && !(r.hojaAncho && r.hojaLargo)); if (sinMedida) { toast(`Falta la medida de la hoja de ${sinMedida.nombre}`, 'error', 5000); return; }
+  let n = 0;
+  rows.forEach(({ id, ...v }) => {
+    if (id) { const p = getRec('catalogo', id); if (!p || !v.nombre) return; if (['nombre', 'unidad'].some(k => (p[k] || '') !== v[k]) || ['costo', 'hojaAncho', 'hojaLargo'].some(k => num(p[k]) !== num(v[k]))) { upsert('catalogo', { id, ...v }, { silent: true }); n++; } }
+    else if (v.costo > 0) { upsert('catalogo', { ...v, tipo: 'Material', fotos: [] }, { silent: true }); n++; }
+  });
+  closeModal(); render(); toast(n ? `${n} material(es) guardados` : 'Sin cambios', 'ok');
+}
+Object.assign(H, {
+  'mat-open': () => openMateriales(), 'mat-save': () => guardarMateriales(),
+  'mat-add': () => { $('#matRows').insertAdjacentHTML('beforeend', matFila({ u: 'hoja' })); $('#matRows .mat-row:last-child input').focus(); },
+  'calc-prep': () => { const i = $('#calcBox [data-calc=c_prep]'); if (i) { i.value = num(db.settings.tarifas.preparacion); calcQuick(); } }
 });
 </script>
 </body>
