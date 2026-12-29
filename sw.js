@@ -1,10 +1,12 @@
 /* Service worker OPCIONAL del Centro de Control CNC MX.
    Colócalo junto a index.html para que la app abra sin internet.
    Los datos nunca pasan por aquí: Google Drive y el inicio de sesión siempre van directo a la red. */
-const CACHE = 'ccmx-shell-v5';
+const CACHE = 'ccmx-shell-v6';
 const SHELL = ['./', './index.html', './simulador.html', './envios.html', './herramientas/tablas-charcuteria.html', './herramientas/cajas-mdf-laser.html', './herramientas/caja-vino.html', './herramientas/letreros-luminosos.html', './herramientas/vectorizador-cnc.html', './herramientas/muebles-parametricos.html', './herramientas/costillas-cnc.html',
   'https://cdn.tailwindcss.com',
   'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js'];
+
+const LIBRERIAS = ['cdn.tailwindcss.com', 'unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u =>
@@ -28,6 +30,9 @@ self.addEventListener('fetch', e => {
       .catch(() => caches.match(key).then(h => h || caches.match('./index.html'))));
     return;
   }
+  // Solo se guardan librerías fijas y archivos de este sitio. Facturas, tipo de cambio y cualquier
+  // otro servicio van siempre a la red: nunca quedan copias en el dispositivo ni datos viejos.
+  if (url.origin !== location.origin && !LIBRERIAS.includes(url.hostname)) return;
   // Librerías: caché primero
   e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => {
     if (r.ok || r.type === 'opaque') { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); }
