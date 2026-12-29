@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -672,6 +672,7 @@ function kpis() {
 /* =========================== RENDER GENERAL =========================== */
 const NAV = [
   { id:'resumen', label:'Resumen', icon:'layout-dashboard', group:'Operación' },
+  { id:'seguimiento', label:'Seguimiento y cobranza', icon:'hand-coins', group:'Operación' },
   { id:'proyectos', label:'Proyectos', icon:'folder-kanban', group:'Operación' },
   { id:'produccion', label:'Producción', icon:'factory', group:'Operación' },
   { id:'hebillas', label:'Hebillas JA', icon:'award', group:'Operación' },
@@ -703,7 +704,7 @@ const LOGO_PATH = 'M18 4h28a14 14 0 0 1 14 14v28a14 14 0 0 1-14 14H18A14 14 0 0 
 const logoSVG = (cls = 'w-9 h-9') => `<svg viewBox="0 0 64 64" class="${cls}" aria-hidden="true"><path d="${LOGO_PATH}" fill="#f97316" fill-rule="evenodd"/><g stroke="#fff" stroke-width="5" stroke-linecap="round"><line x1="13" y1="49" x2="27" y2="35"/><line x1="22" y1="53" x2="38" y2="37"/><line x1="33" y1="54" x2="48" y2="39"/></g></svg>`;
 
 function renderSidebar() {
-  const groups = {};
+  const groups = {}, nSeg = segHoy().length;
   NAV.forEach(n => (groups[n.group] = groups[n.group] || []).push(n));
   $('#sidebar').innerHTML = `
     <div class="px-5 py-5 flex items-center gap-3 border-b border-white/10">
@@ -713,7 +714,7 @@ function renderSidebar() {
     <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-5">
       ${Object.entries(groups).map(([g, items]) => `
         <div><div class="px-3 mb-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold">${g}</div>
-          <div class="space-y-1">${items.map(n => `<a href="#/${n.id}" class="nav-link ${ui.route === n.id ? 'active' : ''}">${ic(n.icon)}<span>${n.label}</span>${n.id === 'correo' ? `<span data-nav-badge="correo" class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center ${(Mail.S.alerts || []).length ? '' : 'hidden'}">${(Mail.S.alerts || []).length}</span>` : ''}</a>`).join('')}</div>
+          <div class="space-y-1">${items.map(n => `<a href="#/${n.id}" class="nav-link ${ui.route === n.id ? 'active' : ''}">${ic(n.icon)}<span>${n.label}</span>${n.id === 'correo' ? `<span data-nav-badge="correo" class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center ${(Mail.S.alerts || []).length ? '' : 'hidden'}">${(Mail.S.alerts || []).length}</span>` : n.id === 'seguimiento' && nSeg ? `<span class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center">${nSeg}</span>` : ''}</a>`).join('')}</div>
         </div>`).join('')}
       <div><div class="px-3 mb-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold">Negocios</div>
         <div class="space-y-1">${NEGOCIOS.map(n => `<a href="#/proyectos" data-act="filter-negocio" data-v="${esc(n)}" class="nav-link">${ic('briefcase')}<span>${esc(n)}</span></a>`).join('')}
@@ -869,9 +870,11 @@ function comResumen() {
   const sm = stockMap(); const bajos = list('catalogo').filter(i => !i.sobrePedido && num(i.minimo) > 0 && stockOf(i.id, sm) <= num(i.minimo)).length;
   const prox = list('citas').filter(c => c.fecha === today() && ['Confirmada', 'Solicitada'].includes(c.estado)).sort((a, b) => a.hora.localeCompare(b.hora));
   const ma = (Mail.S.alerts || []).length;
-  if (!pn && !cs && !hoy.length && !bajos && !prox.length && !ma) return '';
+  const seg = segHoy(), cob = seg.filter(x => x.grupo === 'cobrar').reduce((s, x) => s + x.monto, 0);
+  if (!pn && !cs && !hoy.length && !bajos && !prox.length && !ma && !seg.length) return '';
   const chip = (href, icon, txt, color) => `<a href="${href}" class="card !p-3 flex items-center gap-3 hover:border-brand-300"><span style="color:${color}">${ic(icon, 'w-5 h-5')}</span><span class="text-sm font-semibold">${txt}</span></a>`;
   return `<div class="grid grid-cols-2 lg:grid-cols-5 gap-3">${[
+    seg.length ? chip('#/seguimiento', 'hand-coins', `${seg.length} por dar seguimiento${cob > 0 ? ` · ${money(cob)} por cobrar` : ''}`, '#d97706') : '',
     ma ? chip('#/correo', 'mail', `${ma} correo(s) nuevos de clientes`, '#ea580c') : '',
     pn ? chip('#/tienda', 'inbox', `${pn} pedido(s) web nuevos`, '#d97706') : '',
     cs ? chip('#/citas', 'bell-ring', `${cs} cita(s) por confirmar`, '#d97706') : '',
@@ -1618,7 +1621,7 @@ function cotWhatsApp(id) {
   const bkk = bkKind(c.conIVA); const txtFull = bancoListo(bkk) && bancoCfg(bkk).enCot ? txt + '\n\n*Plan de pagos*\n' + planTexto(planDeCot(c)) + '\n\n' + bancoTexto({ ref: c.folio, kind: bkk }) : txt;
   const phone = cl && cl.telefono ? waNumber(cl.telefono) : '';
   window.open(`https://wa.me/${phone}?text=${encodeURIComponent(txtFull)}`, '_blank', 'noopener');
-  if (c.estado === 'Borrador') upsert('cotizaciones', { id:c.id, estado:'Enviada' });
+  if (c.estado === 'Borrador') upsert('cotizaciones', { id:c.id, estado:'Enviada', enviadaEn: today() });
 }
 
 /* ---- Compras ---- */
@@ -6345,6 +6348,147 @@ const Agente = (() => {
 Object.assign(H, {
   'ag-config': () => Agente.abrir(), 'ag-guardar': el => Agente.guardar(el), 'ag-quitar': () => Agente.quitar(),
   'ag-avisos': async () => { try { await Notification.requestPermission(); } catch (e) { /* no disponible */ } Agente.abrir(); }
+});
+
+/* =====================================================================
+   SEGUIMIENTO Y COBRANZA (v1.16.0) · qué cobrar, a quién escribir y qué entregar hoy.
+   No guarda listas aparte: se calcula de proyectos, cotizaciones y pedidos. Lo único
+   que se guarda es el último contacto, en el campo "seguimiento" de cada registro.
+   ===================================================================== */
+const SEG_DIAS = { cotizacion: 3, espera: 3 };
+const SEG_GRUPOS = [['cobrar', 'Por cobrar', 'hand-coins', '#d97706'], ['cotizaciones', 'Cotizaciones', 'file-text', '#7c3aed'], ['pedidos', 'Pedidos por atender', 'inbox', '#2563eb'], ['entregas', 'Entregas', 'truck', '#dc2626']];
+const segDesde = f => isYMD(f) ? Math.round((parseYMD(today()) - parseYMD(f)) / 864e5) : null;
+const segSuma = n => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+/* Pagos del proyecto, incluidos los que se registraron en su cotización o pedido antes de crearlo. */
+const segPagos = p => list('movimientos').filter(m => m.tipo === 'ingreso' && (m.proyectoId === p.id || (!m.proyectoId && ((p.cotizacionId && m.cotizacionId === p.cotizacionId) || (m.pedidoId && (getRec('pedidos', m.pedidoId) || {}).proyectoId === p.id)))));
+const segSum = ms => ms.reduce((s, m) => s + num(m.monto), 0);
+const segCreado = r => r.createdAt ? ymd(new Date(r.createdAt)) : '';
+function segBanco(ref, conIVA, monto) { const k = bkKind(conIVA); return bancoListo(k) && bancoCfg(k).enCot ? '\n\n' + bancoTexto({ ref, monto, kind: k }) : ''; }
+
+function segItems() {
+  const out = [], t = today(), emp = brDatos().empresa;
+  const hola = n => `Hola${n && n !== '—' ? ' ' + n : ''}, te escribo de ${emp}.`;
+  const add = (col, r, tipo, grupo, x) => {
+    const c = getRec('clientes', r.clienteId), s = r.seguimiento || {};
+    out.push({ col, id: r.id, tipo, grupo, folio: r.folio || '', cliente: clientName(r) !== '—' ? clientName(r) : r.nombre && col === 'pedidos' ? r.nombre : '—', tel: (c && c.telefono) || r.telefono || '',
+      ultimo: s.ultimo || '', veces: num(s.veces), espera: s.tipo === tipo && isYMD(s.hasta) && s.hasta > t ? s.hasta : '', monto: 0, dias: null, ...x });
+  };
+  const nom = r => { const c = getRec('clientes', r.clienteId); return (c && c.nombre) || r.nombre || r.clienteNombre || ''; };
+  const nomP = r => { const c = getRec('clientes', r.clienteId); return (c && c.nombre) || r.clienteNombre || ''; };
+  const pct = c => c ? anticipoPctDe(c) : 50;
+
+  /* Proyectos: anticipo antes de producir, saldo al terminar. */
+  const cotConProyecto = new Set();
+  list('proyectos').forEach(p => {
+    if (p.cotizacionId) cotConProyecto.add(p.cotizacionId);
+    if (['Cancelado', 'Cotización'].includes(p.etapa)) return;
+    const total = projTotal(p), pagado = segSum(segPagos(p)), saldo = Math.max(0, total - pagado);
+    const fin = ['Listo para entregar', 'Entregado'].includes(p.etapa);
+    const ant = total * pct(getRec('cotizaciones', p.cotizacionId)) / 100, falta = Math.min(saldo, ant - pagado);
+    const pago = { act: 'seg-pago', data: '' };
+    if (fin && saldo > 1) {
+      const f = p.etapa === 'Entregado' ? p.cerradoEn : p.fechaEntrega;
+      add('proyectos', p, 'saldo', 'cobrar', { titulo: p.nombre, etiqueta: p.etapa === 'Entregado' ? 'Entregado con saldo' : 'Listo, falta saldo', color: p.etapa === 'Entregado' ? '#b91c1c' : '#d97706', monto: saldo, dias: Math.max(0, segDesde(f) ?? 0) || null, pago, abrir: 'open-proyecto',
+        msg: `${hola(nomP(p))} ${p.etapa === 'Entregado' ? `Queda pendiente el saldo de tu proyecto "${p.nombre}" (${p.folio}).` : `Tu proyecto "${p.nombre}" (${p.folio}) está listo para entregar.`}\n\nTotal: ${money2(total)}\nPagado: ${money2(pagado)}\n*Saldo: ${money2(saldo)}*${segBanco(p.folio, p.conIVA, saldo)}\n\n${p.etapa === 'Entregado' ? '¿Me confirmas cuándo podrías cubrirlo? Si ya lo pagaste, mándame tu comprobante, por favor.' : '¿Qué día te queda bien para la entrega?'}` });
+    } else if (!fin && falta > 1) {
+      add('proyectos', p, 'anticipo', 'cobrar', { titulo: p.nombre, etiqueta: pagado > 1 ? 'Anticipo incompleto' : 'Falta anticipo', color: '#d97706', monto: falta, dias: segDesde(segCreado(p)), pago, abrir: 'open-proyecto',
+        msg: `${hola(nomP(p))} Sobre tu proyecto "${p.nombre}" (${p.folio}), nos falta ${pagado > 1 ? 'completar el anticipo' : 'recibir el anticipo'} para avanzar con la fabricación.\n\n*Anticipo pendiente: ${money2(falta)}*${segBanco(p.folio, p.conIVA, falta)}\n\nCuando lo hagas, mándame tu comprobante, por favor.` });
+    }
+    if (p.etapa === 'Listo para entregar' && saldo <= 1) add('proyectos', p, 'entregar', 'entregas', { titulo: p.nombre, etiqueta: 'Listo y pagado', color: '#059669', dias: null, abrir: 'open-proyecto', msg: `${hola(nomP(p))} Tu proyecto "${p.nombre}" (${p.folio}) está listo para entregar. ¿Qué día te queda bien?` });
+    else if (isActive(p) && p.etapa !== 'Listo para entregar' && isYMD(p.fechaEntrega)) {
+      const d = segDesde(p.fechaEntrega);
+      if (d > 0) add('proyectos', p, 'atrasado', 'entregas', { titulo: p.nombre, etiqueta: 'Entrega atrasada', color: '#dc2626', dias: d, urge: true, abrir: 'open-proyecto', msg: `${hola(nomP(p))} Te aviso sobre tu proyecto "${p.nombre}" (${p.folio}): va en ${p.etapa.toLowerCase()} y necesitamos ajustar la fecha de entrega. En breve te confirmo el nuevo día.` });
+      else if (d >= -2) add('proyectos', p, 'proximo', 'entregas', { titulo: p.nombre, etiqueta: d === 0 ? 'Se entrega hoy' : d === -1 ? 'Se entrega mañana' : 'Se entrega en 2 días', color: '#ea580c', dias: null, abrir: 'open-proyecto', msg: '' });
+    }
+  });
+
+  /* Cotizaciones que todavía no son proyecto. */
+  list('cotizaciones').forEach(c => {
+    if (c.estado === 'Rechazada' || cotConProyecto.has(c.id) || (c.proyectoId && getRec('proyectos', c.proyectoId))) return;
+    const total = cotTotals(c).total, d = segDesde(c.estado === 'Enviada' && c.enviadaEn ? c.enviadaEn : c.fecha), base = { titulo: c.concepto, abrir: 'edit-cotizacion', dias: d };
+    if (c.estado === 'Aceptada') {
+      const pagado = segSum(nvPagos(c)), saldo = Math.max(0, total - pagado), falta = c.notaFolio ? saldo : Math.min(saldo, total * pct(c) / 100 - pagado);
+      if (falta > 1) add('cotizaciones', c, c.notaFolio ? 'saldo' : 'anticipo', 'cobrar', { ...base, etiqueta: c.notaFolio ? 'Venta con saldo' : 'Aceptada, falta anticipo', color: '#d97706', monto: falta, pago: { act: 'cot-nota' },
+        msg: `${hola(nomP(c))} Sobre "${c.concepto}" (${c.folio}), ${c.notaFolio ? 'queda un saldo pendiente' : 'nos falta recibir el anticipo para iniciar la fabricación'}.\n\n*Pendiente: ${money2(falta)}*${segBanco(c.folio, c.conIVA, falta)}\n\nCuando lo hagas, mándame tu comprobante, por favor.` });
+    } else if (c.estado === 'Enviada' && d >= SEG_DIAS.cotizacion) {
+      const venc = isYMD(c.vigencia) && c.vigencia < t;
+      add('cotizaciones', c, 'cotizacion', 'cotizaciones', { ...base, etiqueta: venc ? 'Vencida sin respuesta' : 'Sin respuesta', color: venc ? '#b91c1c' : '#7c3aed', monto: total, perdida: true,
+        msg: `${hola(nomP(c))} ¿Pudiste revisar la cotización ${c.folio} de "${c.concepto}" por ${cotMon(c)(total)}?${venc ? '\n\nSu vigencia ya terminó; si te sigue interesando, te la actualizo.' : isYMD(c.vigencia) ? `\n\nEstá vigente hasta el ${fmtDate(c.vigencia)}.` : ''}\n\nSi quieres ajustar medidas, material o cantidad, dime y la adaptamos.` });
+    } else if ((c.estado || 'Borrador') === 'Borrador' && d >= 1) add('cotizaciones', c, 'borrador', 'cotizaciones', { ...base, etiqueta: 'Sin enviar', color: '#64748b', monto: total, msg: '', enviar: true, perdida: true });
+  });
+
+  /* Pedidos web y de WhatsApp. Si ya son proyecto, se cobran allá. */
+  list('pedidos').forEach(p => {
+    if (p.estado === 'Cancelado' || (p.proyectoId && getRec('proyectos', p.proyectoId))) return;
+    const total = pedTotal(p), pagado = pedPagado(p), saldo = Math.max(0, total - pagado), d = segDesde(p.fecha);
+    const base = { titulo: ((p.items || [])[0] || {}).nombre || 'Pedido', abrir: 'ped-open', dias: d }, pago = { act: 'ped-pago' };
+    const sinPrecio = (p.items || []).some(i => !(num(i.pu) > 0));
+    if (p.estado === 'Nuevo') add('pedidos', p, 'nuevo', 'pedidos', { ...base, etiqueta: sinPrecio ? 'Falta cotizar' : 'Falta confirmar', color: '#2563eb', monto: total, urge: d >= 1, msg: `${hola(nom(p))} Recibimos tu solicitud ${p.folio}. ${sinPrecio ? 'Estoy preparando tu cotización. ' : `El total es de ${money2(total)}. `}¿Tienes algún detalle, foto o archivo que quieras mandarme?` });
+    else if (['Listo', 'Entregado'].includes(p.estado)) {
+      if (saldo > 1) add('pedidos', p, 'saldo', 'cobrar', { ...base, dias: segDesde(p.entregadoEn), etiqueta: p.estado === 'Listo' ? 'Listo, falta saldo' : 'Entregado con saldo', color: p.estado === 'Listo' ? '#d97706' : '#b91c1c', monto: saldo, pago, msg: `${hola(nom(p))} ${p.estado === 'Listo' ? `Tu pedido ${p.folio} está listo.` : `Queda pendiente el saldo de tu pedido ${p.folio}.`}\n\nTotal: ${money2(total)}\nPagado: ${money2(pagado)}\n*Saldo: ${money2(saldo)}*\n\n¿Te paso los datos para el pago?` });
+      else if (p.estado === 'Listo') add('pedidos', p, 'entregar', 'entregas', { ...base, dias: null, etiqueta: 'Listo y pagado', color: '#059669', msg: `${hola(nom(p))} Tu pedido ${p.folio} está listo. ¿Qué día te queda bien para la entrega?` });
+    } else if (total / 2 - pagado > 1) add('pedidos', p, 'anticipo', 'cobrar', { ...base, etiqueta: pagado > 1 ? 'Anticipo incompleto' : 'Falta anticipo', color: '#d97706', monto: total / 2 - pagado, pago, msg: `${hola(nom(p))} Para avanzar con tu pedido ${p.folio} nos falta el anticipo del 50%.\n\nTotal: ${money2(total)}\n*Anticipo pendiente: ${money2(total / 2 - pagado)}*\n\n¿Te paso los datos para el pago?` });
+  });
+
+  /* Hebillas JA: solo entregas atrasadas. */
+  list('hjPedidos').forEach(p => { const d = segDesde(p.fechaEntrega); if (!hjDone(p) && d > 0) add('hjPedidos', p, 'atrasado', 'entregas', { titulo: `Hebillas JA · ${p.titulo}`, cliente: p.solicito || 'Hebillas JA', etiqueta: 'Entrega atrasada', color: '#dc2626', dias: d, urge: true, abrir: 'open-hj', msg: '' }); });
+  return out.sort((a, b) => (b.urge ? 1 : 0) - (a.urge ? 1 : 0) || num(b.dias) - num(a.dias) || num(b.monto) - num(a.monto));
+}
+const segHoy = () => segItems().filter(x => !x.espera);
+
+function segFila(x) {
+  const key = `data-col="${x.col}" data-id="${x.id}" data-tipo="${x.tipo}"`;
+  return `<div class="px-4 py-3 flex flex-col md:flex-row md:items-center gap-3" data-seg="${x.col}:${x.id}:${x.tipo}">
+    <button class="flex-1 min-w-0 text-left" data-act="${x.abrir}" data-id="${x.id}">
+      <div class="flex items-center gap-2 flex-wrap">${badge(x.etiqueta, x.color)}${x.dias > 0 ? `<span class="text-[12px] ${x.urge ? 'text-red-600 font-semibold' : 'text-slate-500'}">${x.dias} día${x.dias === 1 ? '' : 's'}</span>` : ''}</div>
+      <div class="font-semibold text-sm mt-1 truncate">${esc(x.cliente)}</div>
+      <div class="text-[12px] text-slate-500 truncate">${esc([x.folio, x.titulo].filter(Boolean).join(' · '))}</div>
+      ${x.ultimo ? `<div class="text-[11px] text-slate-500">Último contacto: ${fmtDate(x.ultimo)}${x.veces > 1 ? ` · ${x.veces} veces` : ''}${x.espera ? ` · vuelve el ${fmtDate(x.espera)}` : ''}</div>` : x.espera ? `<div class="text-[11px] text-slate-500">Vuelve el ${fmtDate(x.espera)}</div>` : ''}
+    </button>
+    ${x.monto > 0 ? `<div class="font-bold md:text-right md:w-28 shrink-0">${money(x.monto)}</div>` : ''}
+    <div class="flex flex-wrap gap-2 shrink-0">
+      ${x.espera ? `<button class="btn btn-sm" data-act="seg-regresar" ${key}>${ic('undo-2')}Regresar a la lista</button>` : `
+      ${x.enviar ? `<button class="btn btn-sm btn-primary" data-act="cot-wa" data-id="${x.id}">${ic('send')}Enviar cotización</button>` : ''}
+      ${x.msg ? `<button class="btn btn-sm btn-primary" data-act="seg-wa" ${key}>${ic('message-circle')}${x.tel ? 'Escribirle' : 'Elegir contacto'}</button>` : ''}
+      ${x.pago ? `<button class="btn btn-sm" data-act="${x.pago.act}" ${key}>${ic('banknote')}Registrar pago</button>` : ''}
+      <button class="btn btn-sm" data-act="seg-posponer" ${key} title="Quitar de la lista por ${SEG_DIAS.espera} días">${ic('clock')}Posponer</button>
+      ${x.perdida ? `<button class="btn btn-sm" data-act="seg-perdida" ${key}>${ic('x')}No se vendió</button>` : ''}`}
+    </div></div>`;
+}
+PAGES.seguimiento = () => {
+  const todo = segItems(), hoy = todo.filter(x => !x.espera), esp = todo.filter(x => x.espera), f = ui.segTab || 'todo';
+  const suma = g => todo.filter(x => x.grupo === g).reduce((s, x) => s + x.monto, 0), n = g => hoy.filter(x => x.grupo === g).length;
+  const tabs = [['todo', 'Para hoy', hoy.length], ...SEG_GRUPOS.map(([k, l]) => [k, l, n(k)]), ['espera', 'En espera', esp.length]];
+  const caja = (tit, icon, color, xs, extra = '') => `<section class="card !p-0 overflow-hidden"><div class="flex items-center gap-2 px-4 py-3 border-b border-slate-100"><span style="color:${color}">${ic(icon)}</span><h2 class="font-bold">${tit}</h2><span class="ml-auto text-sm text-slate-500">${extra}</span></div><div class="divide-y divide-slate-100">${xs.map(segFila).join('')}</div></section>`;
+  const grupos = f === 'espera' ? '' : SEG_GRUPOS.filter(([k]) => f === 'todo' || f === k).map(([k, l, i, c]) => { const xs = hoy.filter(x => x.grupo === k), m = xs.reduce((s, x) => s + x.monto, 0); return xs.length ? caja(l, i, c, xs, m > 0 ? money(m) : '') : ''; }).join('');
+  const vacio = f === 'espera' ? 'No hay nada en espera.' : 'Nada pendiente aquí. Cuando haya algo por cobrar, contestar o entregar, aparecerá solo.';
+  return `<div class="space-y-4">
+    ${bannerConnect()}
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      ${kpiCard('Por cobrar ahora', money(suma('cobrar')), 'Anticipos y saldos', 'hand-coins', '#d97706')}
+      ${kpiCard('Cotizado sin cerrar', money(suma('cotizaciones')), `${todo.filter(x => x.grupo === 'cotizaciones').length} cotización(es)`, 'file-text', '#7c3aed')}
+      ${kpiCard('Pedidos por atender', todo.filter(x => x.grupo === 'pedidos').length, 'Web y WhatsApp', 'inbox', '#2563eb')}
+      ${kpiCard('Entregas atrasadas', todo.filter(x => x.tipo === 'atrasado').length, 'Fuera de fecha', 'triangle-alert', '#dc2626')}
+    </div>
+    <div class="flex gap-2 flex-wrap">${tabs.map(([k, l, c]) => `<button class="btn ${f === k ? 'btn-dark' : ''}" data-act="seg-tab" data-v="${k}">${l}${c ? ` · ${c}` : ''}</button>`).join('')}</div>
+    ${f === 'espera' ? (esp.length ? caja('En espera', 'clock', '#64748b', esp) : `<div class="card">${emptyState(vacio)}</div>`) : grupos || `<div class="card">${emptyState(vacio)}</div>`}
+    <div class="text-[12px] text-slate-500">"Escribirle" abre WhatsApp con el mensaje listo: tú lo revisas y lo envías. Después el asunto queda en espera ${SEG_DIAS.espera} días y vuelve solo si sigue pendiente.</div>
+  </div>`;
+};
+const segBuscar = el => segItems().find(x => x.col === el.dataset.col && x.id === el.dataset.id && x.tipo === el.dataset.tipo);
+function segGuardar(x, contacto) {
+  const r = getRec(x.col, x.id); if (!r) return; const s = r.seguimiento || {};
+  upsert(x.col, { id: x.id, seguimiento: { ...s, tipo: x.tipo, hasta: segSuma(SEG_DIAS.espera), ...(contacto ? { ultimo: today(), veces: num(s.veces) + 1 } : {}) } });
+}
+Object.assign(H, {
+  'seg-tab': el => { ui.segTab = el.dataset.v; render(); },
+  'seg-wa': el => { const x = segBuscar(el); if (!x) return; const tel = waNumber(x.tel);
+    window.open(`https://wa.me/${tel.length >= 12 ? tel : ''}?text=${encodeURIComponent(x.msg)}`, '_blank', 'noopener');
+    segGuardar(x, true); toast('Queda en espera. Si no lo enviaste, regrésalo desde "En espera".', 'ok', 5000); },
+  'seg-posponer': el => { const x = segBuscar(el); if (!x) return; segGuardar(x, false); toast(`Pospuesto hasta el ${fmtDate(segSuma(SEG_DIAS.espera))}`, 'ok'); },
+  'seg-regresar': el => { const r = getRec(el.dataset.col, el.dataset.id); if (r) upsert(el.dataset.col, { id: r.id, seguimiento: { ...(r.seguimiento || {}), hasta: '' } }); },
+  'seg-perdida': el => { const c = getRec('cotizaciones', el.dataset.id); if (!c || !confirm(`¿Marcar la cotización ${c.folio} como no vendida? Queda guardada como "Rechazada".`)) return; upsert('cotizaciones', { id: c.id, estado: 'Rechazada' }); toast('Cotización marcada como no vendida', 'ok'); },
+  'seg-pago': el => { const x = segBuscar(el); if (!x) return; const p = getRec('proyectos', x.id); openMovForm(null, { tipo: 'ingreso', proyectoId: x.id, categoria: x.tipo === 'anticipo' ? 'Anticipo' : 'Pago de proyecto', monto: Math.round(x.monto * 100) / 100, clienteId: (p && p.clienteId) || '' }); }
 });
 </script>
 </body>
