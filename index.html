@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.20.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -1043,18 +1043,19 @@ PAGES.ventas = () => {
 };
 
 PAGES.clientes = () => {
-  const cs = list('clientes').filter(c => (!ui.f.crm || c.etapa === ui.f.crm) && matchQ('clientes', c.nombre, c.empresa || '', c.telefono || '', c.email || '', c.ciudad || '')).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+  const cs = list('clientes').filter(c => (!ui.f.crm || c.etapa === ui.f.crm) && (!ui.f.sinTel || telFalla(c)) && matchQ('clientes', c.nombre, c.empresa || '', c.telefono || '', c.email || '', c.ciudad || '')).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
   const counts = CRM_ETAPAS.map(e => [e, list('clientes').filter(c => c.etapa === e).length]);
   return `<div class="space-y-4">
     <div><div class="flex flex-wrap gap-2">${counts.map(([e, n]) => `<button data-act="crm-filter" data-v="${e}" class="rounded-xl border px-3 py-2 text-left ${ui.f.crm === e ? 'border-brand-500 bg-brand-50' : 'border-slate-200 bg-white'}"><div class="text-[11px] font-semibold" style="color:${estadoColor(e)}">${e}</div><div class="text-lg font-extrabold">${n}</div></button>`).join('')}</div></div>
     <div class="flex flex-wrap gap-2 items-center">${searchBox('clientes', 'Buscar nombre, empresa, teléfono…')}${ui.f.crm ? `<button class="btn" data-act="crm-filter" data-v="">${ic('x')}Quitar filtro</button>` : ''}<button class="btn btn-primary" data-act="new-cliente">${ic('user-plus')}Nuevo cliente</button>${csfBtn('cliente', 'Desde constancia fiscal')}</div>
+    ${telAviso()}
     <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">${cs.length ? cs.map(c => {
       const ps = list('proyectos').filter(p => p.clienteId === c.id);
       const fact = ps.filter(p => p.etapa !== 'Cancelado' && p.etapa !== 'Cotización').reduce((s, p) => s + num(p.importe), 0);
       return `<div class="card"><div class="flex items-start justify-between gap-2"><button data-act="open-cliente" data-id="${c.id}" class="text-left min-w-0"><div class="font-bold truncate">${esc(c.nombre)}</div><div class="text-[12px] text-slate-500 truncate">${esc(c.empresa || c.ciudad || '')}</div></button>${badge(c.etapa || 'Prospecto', estadoColor(c.etapa || 'Prospecto'))}</div>
         <div class="grid grid-cols-2 gap-2 mt-3 text-sm"><div><div class="text-[11px] text-slate-500">Proyectos</div><div class="font-bold">${ps.length}</div></div><div><div class="text-[11px] text-slate-500">Vendido</div><div class="font-bold">${money(fact)}</div></div></div>
         <div class="flex gap-1 mt-3 pt-3 border-t border-slate-100">
-          ${c.telefono ? `<a class="btn btn-sm" href="https://wa.me/${waNumber(c.telefono)}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a><a class="btn btn-sm" href="tel:${esc(c.telefono)}">${ic('phone')}</a>` : ''}
+          ${telBueno(c.telefono) ? `<a class="btn btn-sm" href="https://wa.me/${waNumber(c.telefono)}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a><a class="btn btn-sm" href="tel:${esc(c.telefono)}">${ic('phone')}</a>` : `<button class="btn btn-sm" data-act="edit-cliente" data-id="${c.id}" title="${telFalla(c)}">${ic('phone')}${telTaller(c.telefono) ? 'Corregir teléfono' : 'Agregar teléfono'}</button>`}
           ${c.email ? `<a class="btn btn-sm" href="mailto:${esc(c.email)}">${ic('mail')}</a>` : ''}
           <button class="btn btn-sm ml-auto" data-act="open-cliente" data-id="${c.id}">${ic('eye')}Ver</button></div></div>`;
     }).join('') : `<div class="card sm:col-span-2 xl:col-span-3">${emptyState('Sin clientes.', `<button class="btn btn-primary btn-sm" data-act="new-cliente">${ic('user-plus')}Nuevo cliente</button>${csfBtn('cliente', 'Desde constancia fiscal')}`)}</div>`}</div>
@@ -1323,9 +1324,11 @@ function collectForm() {
   return { values: out, err };
 }
 function resolveClient(values) {
+  const nuevoNombre = values._nuevoCliente;
   if (!values.clienteId && values._nuevoCliente) {
     const existing = list('clientes').find(c => c.nombre.toLowerCase() === values._nuevoCliente.toLowerCase());
     values.clienteId = existing ? existing.id : upsert('clientes', { nombre: values._nuevoCliente, etapa: 'Cotizado' }, { silent:true });
+    if (!existing) setTimeout(() => toast(`Falta el teléfono de ${nuevoNombre}. Agrégalo en Clientes.`, 'info', 6000), 600);
   }
   delete values._nuevoCliente;
   return values;
@@ -1556,9 +1559,10 @@ function openClienteForm(id) {
   openForm({ title: c ? 'Editar cliente' : 'Nuevo cliente', fields: CLI_FIELDS, data: c || { etapa:'Prospecto' }, extra: `<div class="mt-3 flex flex-wrap items-center gap-2">${csfBtn('form', 'Llenar con constancia fiscal (PDF)')}<span class="text-[12px] text-slate-500">Lee el PDF del SAT y llena RFC, razón social, régimen, C.P. y domicilio.</span></div>`,
     onDelete: c ? () => { if (confirm(`¿Eliminar a ${c.nombre}? Sus proyectos se conservan.`)) { removeRec('clientes', c.id); closeModal(); } } : null,
     onSave: v => {
+      if (telTaller(v.telefono) && !(c && c.telefono === v.telefono)) { toast('Ese es el número del taller. Escribe el del cliente.', 'error', 5000); return; }
       const nid = upsert('clientes', c ? { id:c.id, ...v } : v);
       if (v.proximoContacto && !list('avisos').some(a => a.clienteId === nid && a.fecha === v.proximoContacto)) upsert('avisos', { titulo:`Seguimiento: ${v.nombre}`, fecha:v.proximoContacto, tipo:'Llamada', clienteId:nid, completado:false }, { silent:true });
-      closeModal(); toast('Cliente guardado', 'ok'); render();
+      closeModal(); toast(telFalla(v) ? `Cliente guardado. Ojo: ${telFalla(v).toLowerCase()}.` : 'Cliente guardado', telFalla(v) ? 'info' : 'ok', 4000); render();
     } });
 }
 function openClienteView(id) {
@@ -6382,7 +6386,7 @@ function segItems() {
   const hola = n => `Hola${n && n !== '—' ? ' ' + n : ''}, te escribo de ${emp}.`;
   const add = (col, r, tipo, grupo, x) => {
     const c = getRec('clientes', r.clienteId), s = r.seguimiento || {};
-    out.push({ col, id: r.id, tipo, grupo, folio: r.folio || '', cliente: clientName(r) !== '—' ? clientName(r) : r.nombre && col === 'pedidos' ? r.nombre : '—', tel: (c && c.telefono) || r.telefono || '',
+    out.push({ col, id: r.id, tipo, grupo, folio: r.folio || '', cliente: clientName(r) !== '—' ? clientName(r) : r.nombre && col === 'pedidos' ? r.nombre : '—', tel: telBueno((c && c.telefono) || '') || telBueno(r.telefono || ''),
       ultimo: s.ultimo || '', veces: num(s.veces), espera: s.tipo === tipo && isYMD(s.hasta) && s.hasta > t ? s.hasta : '', monto: 0, dias: null, ...x });
   };
   const nom = r => { const c = getRec('clientes', r.clienteId); return (c && c.nombre) || r.nombre || r.clienteNombre || ''; };
@@ -6472,10 +6476,10 @@ function segFila(x) {
 PAGES.seguimiento = () => {
   const todo = segItems(), hoy = todo.filter(x => !x.espera && !x.viejo), esp = todo.filter(x => x.espera), ant = todo.filter(x => !x.espera && x.viejo), act = todo.filter(x => !x.viejo), f = ui.segTab || 'todo';
   const suma = (g, xs = act) => xs.filter(x => x.grupo === g).reduce((s, x) => s + x.monto, 0), n = g => hoy.filter(x => x.grupo === g).length;
-  const tabs = [['todo', 'Para hoy', hoy.length], ...SEG_GRUPOS.map(([k, l]) => [k, l, n(k)]), ['espera', 'En espera', esp.length], ['antiguos', 'Antiguos', ant.length]];
+  const tabs = [['todo', 'Para hoy', hoy.length], ...SEG_GRUPOS.map(([k, l]) => [k, l, n(k)]), ['espera', 'En espera', esp.length], ['antiguos', 'Antiguos', ant.length], ['resenas', 'Reseñas', resenaFaltan().length]];
   const viejos = g => { const m = suma(g, todo) - suma(g); return m > 0 ? ` · + ${money(m)} antiguos` : ''; };
   const caja = (tit, icon, color, xs, extra = '') => `<section class="card !p-0 overflow-hidden"><div class="flex items-center gap-2 px-4 py-3 border-b border-slate-100"><span style="color:${color}">${ic(icon)}</span><h2 class="font-bold">${tit}</h2><span class="ml-auto text-sm text-slate-500">${extra}</span></div><div class="divide-y divide-slate-100">${xs.map(segFila).join('')}</div></section>`;
-  const grupos = f === 'espera' || f === 'antiguos' ? '' : SEG_GRUPOS.filter(([k]) => f === 'todo' || f === k).map(([k, l, i, c]) => { const xs = hoy.filter(x => x.grupo === k), m = xs.reduce((s, x) => s + x.monto, 0); return xs.length ? caja(l, i, c, xs, m > 0 ? money(m) : '') : ''; }).join('');
+  const grupos = ['espera', 'antiguos', 'resenas'].includes(f) ? '' : SEG_GRUPOS.filter(([k]) => f === 'todo' || f === k).map(([k, l, i, c]) => { const xs = hoy.filter(x => x.grupo === k), m = xs.reduce((s, x) => s + x.monto, 0); return xs.length ? caja(l, i, c, xs, m > 0 ? money(m) : '') : ''; }).join('');
   const vacio = f === 'espera' ? 'No hay nada en espera.' : f === 'antiguos' ? `No hay asuntos de más de ${SEG_DIAS.antiguo} días.` : 'Nada pendiente aquí. Cuando haya algo por cobrar, contestar o entregar, aparecerá solo.';
   return `<div class="space-y-4">
     ${bannerConnect()}
@@ -6486,8 +6490,8 @@ PAGES.seguimiento = () => {
       ${kpiCard('Entregas atrasadas', todo.filter(x => x.tipo === 'atrasado').length, 'Fuera de fecha', 'triangle-alert', '#dc2626')}
     </div>
     <div class="flex gap-2 flex-wrap">${tabs.map(([k, l, c]) => `<button class="btn ${f === k ? 'btn-dark' : ''}" data-act="seg-tab" data-v="${k}">${l}${c ? ` · ${c}` : ''}</button>`).join('')}</div>
-    ${f === 'antiguos' ? (ant.length ? `<div class="text-sm text-slate-500">Asuntos de más de ${SEG_DIAS.antiguo} días. No cuentan en "Para hoy". Registra el pago si ya te pagaron, o marca "No se vendió".</div>` + SEG_GRUPOS.map(([k, l, i, c]) => { const xs = ant.filter(x => x.grupo === k); return xs.length ? caja(l, i, c, xs, money(xs.reduce((s, x) => s + x.monto, 0))) : ''; }).join('') : `<div class="card">${emptyState(vacio)}</div>`) : f === 'espera' ? (esp.length ? caja('En espera', 'clock', '#64748b', esp) : `<div class="card">${emptyState(vacio)}</div>`) : grupos || `<div class="card">${emptyState(vacio)}</div>`}
-    <div class="text-[12px] text-slate-500">"Escribirle" abre WhatsApp con el mensaje listo: tú lo revisas y lo envías. Después el asunto queda en espera ${SEG_DIAS.espera} días y vuelve solo si sigue pendiente.</div>
+    ${f === 'resenas' ? resenaVista() : f === 'antiguos' ? (ant.length ? `<div class="text-sm text-slate-500">Asuntos de más de ${SEG_DIAS.antiguo} días. No cuentan en "Para hoy". Registra el pago si ya te pagaron, o marca "No se vendió".</div>` + SEG_GRUPOS.map(([k, l, i, c]) => { const xs = ant.filter(x => x.grupo === k); return xs.length ? caja(l, i, c, xs, money(xs.reduce((s, x) => s + x.monto, 0))) : ''; }).join('') : `<div class="card">${emptyState(vacio)}</div>`) : f === 'espera' ? (esp.length ? caja('En espera', 'clock', '#64748b', esp) : `<div class="card">${emptyState(vacio)}</div>`) : grupos || `<div class="card">${emptyState(vacio)}</div>`}
+    ${f === 'resenas' ? '' : `<div class="text-[12px] text-slate-500">"Escribirle" abre WhatsApp con el mensaje listo: tú lo revisas y lo envías. Después el asunto queda en espera ${SEG_DIAS.espera} días y vuelve solo si sigue pendiente.</div>`}
   </div>`;
 };
 const segBuscar = el => segItems().find(x => x.col === el.dataset.col && x.id === el.dataset.id && x.tipo === el.dataset.tipo);
@@ -6702,6 +6706,7 @@ function metaAvance(ym) {
 function metaTexto(a) {
   if (!a.meta) return 'Define cuánto quieres cobrar al mes para ver tu avance.';
   if (!a.falta) return `Meta cumplida${a.D.cobrado > a.meta ? `, con ${money(a.D.cobrado - a.meta)} de más` : ''}.`;
+  if (a.D.ym > today().slice(0, 7)) return 'El mes todavía no empieza.';
   if (!a.actual) return `Faltaron ${money(a.falta)} para la meta.`;
   return `Faltan ${money(a.falta)}: ${a.quedan === 1 ? 'hoy es el último día' : `${money(a.porDia)} por día en los ${a.quedan} días que quedan`}. ${a.D.cobrado >= a.ritmo ? 'Vas a buen ritmo.' : `Vas ${money(a.ritmo - a.D.cobrado)} abajo del ritmo.`}`;
 }
@@ -6753,6 +6758,50 @@ function metaReporte() {
 }
 Object.assign(H, { 'meta-edit': () => openMeta(), 'meta-print': () => metaReporte(),
   'meta-mes': el => { const n = mesMas(ui.metaMes || today().slice(0, 7), Number(el.dataset.n)); if (n > mesMas(today().slice(0, 7), 1)) return; ui.metaMes = n; render(); } });
+
+/* =====================================================================
+   TELÉFONOS Y RESEÑAS (v1.20.0)
+   ===================================================================== */
+const tel10d = t => String(t || '').replace(/\D/g, '').slice(-10);
+/* Números del taller: nunca son el teléfono de un cliente. */
+const telTaller = t => { const d = tel10d(t); return d.length === 10 && ['3331573952', '5658189705', tel10d(db.settings.whatsapp), tel10d(brDatos().tel)].includes(d); };
+const telBueno = t => tel10d(t).length === 10 && !telTaller(t) ? t : '';
+const telFalla = c => telBueno(c.telefono) ? '' : !String(c.telefono || '').trim() ? 'Sin teléfono' : telTaller(c.telefono) ? 'Tiene el número del taller' : 'Teléfono incompleto';
+function telAviso() {
+  const n = list('clientes').filter(telFalla).length; if (!n && !ui.f.sinTel) return '';
+  return `<div class="card !border-amber-200 !bg-amber-50 text-sm flex items-center justify-between gap-3 flex-wrap" id="telAviso"><span>${n ? `<b>${n} de ${list('clientes').length} clientes</b> no tienen un teléfono que sirva. Sin él no puedes darles seguimiento ni pedirles reseña.` : 'Todos tus clientes ya tienen teléfono.'}</span><button class="btn btn-sm" data-act="tel-filtro">${ui.f.sinTel ? 'Ver todos' : 'Ver cuáles'}</button></div>`;
+}
+/* Reseñas: una por cliente, sin importar cómo quedó. No se ofrece nada a cambio (política de Google). */
+const RESENA_URL = 'https://g.page/r/CYeWisvxpEW-EBM/review', RESENA_DIAS = 90;
+function resenaItems() {
+  const por = new Map();
+  const add = (col, r, titulo, tel) => {
+    const c = getRec('clientes', r.clienteId), fecha = r.cerradoEn || r.entregadoEn || '', clave = c ? 'c:' + c.id : col + ':' + r.id, d = segDesde(fecha);
+    const x = { clave, col: c ? 'clientes' : col, id: c ? c.id : r.id, abrir: r.id, abrirAct: col === 'pedidos' ? 'ped-open' : 'open-proyecto', nombre: c ? c.nombre : r.clienteNombre || r.nombre || 'Sin cliente', titulo, fecha, hecha: ((c || r).resena || {}).fecha || '', como: ((c || r).resena || {}).como || '', tel: telBueno((c && c.telefono) || tel || ''), clienteId: c ? c.id : '' };
+    if (!x.hecha && d > RESENA_DIAS) return;
+    const y = por.get(clave); if (!y || String(x.fecha) > String(y.fecha)) por.set(clave, x);
+  };
+  list('proyectos').forEach(p => { if (p.etapa === 'Entregado') add('proyectos', p, p.nombre); });
+  list('pedidos').forEach(p => { if (p.estado === 'Entregado' && !(p.proyectoId && getRec('proyectos', p.proyectoId))) add('pedidos', p, ((p.items || [])[0] || {}).nombre || 'Pedido', p.telefono); });
+  return [...por.values()].sort((a, b) => (b.tel ? 1 : 0) - (a.tel ? 1 : 0) || String(b.fecha).localeCompare(String(a.fecha)));
+}
+const resenaFaltan = () => resenaItems().filter(x => !x.hecha);
+function resenaVista() {
+  const all = resenaItems(), f = all.filter(x => !x.hecha), h = all.filter(x => x.hecha);
+  const fila = x => { const k = `data-col="${x.col}" data-id="${x.id}"`;
+    return `<div class="px-4 py-3 flex flex-col md:flex-row md:items-center gap-3" data-res="${x.clave}"><button class="flex-1 min-w-0 text-left" data-act="${x.abrirAct}" data-id="${x.abrir}"><div class="font-semibold text-sm truncate">${esc(x.nombre)}</div><div class="text-[12px] text-slate-500 truncate">${esc(x.titulo || '')}${x.fecha ? ` · entregado el ${fmtDate(x.fecha)}` : ''}</div>${x.hecha ? `<div class="text-[11px] text-slate-500">${x.como === 'omitir' ? 'Quitado de la lista' : 'Reseña pedida'} el ${fmtDate(x.hecha)}</div>` : ''}</button>
+      <div class="flex flex-wrap gap-2 shrink-0">${x.hecha ? `<button class="btn btn-sm" data-act="res-regresar" ${k}>${ic('undo-2')}Regresar a la lista</button>` : `${x.tel ? `<button class="btn btn-sm btn-primary" data-act="res-wa" ${k}>${ic('star')}Pedir reseña</button>` : x.clienteId ? `<button class="btn btn-sm btn-primary" data-act="edit-cliente" data-id="${x.clienteId}">${ic('phone')}Agregar teléfono</button>` : ''}<button class="btn btn-sm" data-act="res-omitir" ${k}>${ic('x')}Quitar</button>`}</div></div>`; };
+  const caja = (t, xs) => `<section class="card !p-0 overflow-hidden"><h2 class="font-bold px-4 py-3 border-b border-slate-100">${t}</h2><div class="divide-y divide-slate-100">${xs.map(fila).join('')}</div></section>`;
+  return `<div class="text-sm text-slate-500">Clientes con trabajos entregados. "Pedir reseña" abre WhatsApp con el mensaje y tu enlace de Google: tú lo envías. Pídela a todos por igual y sin dar nada a cambio.</div>${f.length ? caja('Por pedir', f) : `<div class="card">${emptyState('No hay reseñas por pedir. Cuando marques un trabajo como entregado, aparecerá aquí.')}</div>`}${h.length ? caja('Ya atendidas', h) : ''}`;
+}
+Object.assign(H, {
+  'tel-filtro': () => { ui.f.sinTel = !ui.f.sinTel; render(); },
+  'res-wa': el => { const x = resenaItems().find(y => y.col === el.dataset.col && y.id === el.dataset.id); if (!x || !x.tel) return;
+    window.open(`https://wa.me/${waNumber(x.tel)}?text=${encodeURIComponent(`Hola ${x.nombre}, te escribo de ${brDatos().empresa}. ¡Gracias por tu compra! ¿Nos ayudas con una reseña en Google? Toma un minuto y nos sirve muchísimo: ${RESENA_URL}\n\nY si algo no quedó como esperabas, dímelo por aquí y lo revisamos.`)}`, '_blank', 'noopener');
+    upsert(x.col, { id: x.id, resena: { fecha: today(), como: 'pedida' } }); toast('Marcada como pedida. Si no la enviaste, regrésala a la lista.', 'ok', 5000); },
+  'res-omitir': el => { upsert(el.dataset.col, { id: el.dataset.id, resena: { fecha: today(), como: 'omitir' } }); toast('Quitado. Puedes regresarlo desde "Ya atendidas".', 'ok'); },
+  'res-regresar': el => { upsert(el.dataset.col, { id: el.dataset.id, resena: {} }); }
+});
 </script>
 </body>
 </html>
