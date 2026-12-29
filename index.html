@@ -133,7 +133,7 @@
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.18.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -610,7 +610,23 @@ const Sync = (() => {
     const id = (await r.json()).id; await makePublic(id); return { id };
   }
 
+  /* ---------- Copias diarias ---------- */
+  async function backupFolder() {
+    if (!st.folderId) await ensureFiles();
+    return findOrCreateFolder('Respaldos', st.folderId);
+  }
+  async function listBackups() {
+    const q = `'${qEsc(await backupFolder())}' in parents and trashed=false`;
+    return (await (await gfetch(`${DRIVE}/files?q=${encodeURIComponent(q)}&fields=files(id,name,size,modifiedTime)&orderBy=name desc&pageSize=1000&spaces=drive`)).json()).files || [];
+  }
+  async function saveBackup(name, blob, id) {
+    const m = multipart(id ? { mimeType: blob.type } : { name, mimeType: blob.type, parents: [await backupFolder()], description: 'Copia automática del Centro de Control.' }, blob, blob.type);
+    return (await gfetch(`${UPLOAD}/files${id ? '/' + encodeURIComponent(id) : ''}?uploadType=multipart&fields=id,name,size,modifiedTime`, { method: id ? 'PATCH' : 'POST', headers: m.headers, body: m.body })).json();
+  }
+  async function readBackup(id) { return (await gfetch(`${DRIVE}/files/${encodeURIComponent(id)}?alt=media`)).blob(); }
+
   return {
+    listBackups, saveBackup, readBackup,
     get state() { return st; }, get status() { return status; }, get statusMsg() { return statusMsg; },
     hasToken, connect, disconnect, syncNow, markDirty, uploadFile, trashFile, setStatus, computeIdle, publishPublic, uploadPublicImage,
     trySilentOnGesture, resetLink, folderLink, waitGIS, initClient, schedule
@@ -1144,9 +1160,10 @@ PAGES.ajustes = () => {
       <div class="flex gap-2 flex-wrap mt-4">${Sync.folderLink() ? `<a class="btn btn-sm" href="${Sync.folderLink()}" target="_blank" rel="noopener">${ic('folder-open')}Abrir carpeta en Drive</a>` : ''}${Sync.hasToken() ? `<button class="btn btn-sm btn-danger" data-act="drive-disconnect">${ic('log-out')}Desconectar este dispositivo</button>` : ''}</div>
       ${s.lastError ? `<div class="mt-3 text-[12px] text-red-600">Último error: ${esc(s.lastError)}</div>` : ''}
     </section>
+    ${Respaldo.tarjeta()}
     <section class="card">
       <div class="font-bold text-lg flex items-center gap-2 mb-1">${ic('shield-check', 'w-5 h-5')}Respaldo manual (doble capa de seguridad)</div>
-      <div class="text-sm text-slate-500 mb-4">Descarga una copia completa o restaura desde un archivo. Recomendado: un respaldo JSON cada semana.</div>
+      <div class="text-sm text-slate-500 mb-4">Descarga una copia a tu computadora o restaura desde un archivo.</div>
       <div class="flex flex-wrap gap-2 mb-4"><button class="btn btn-dark" data-act="export-json">${ic('download')}Exportar respaldo .JSON</button><button class="btn" data-act="restore">${ic('upload')}Restaurar desde archivo local</button></div>
       <div class="text-[12px] font-semibold text-slate-600 mb-2">Exportar a .CSV (abre en Excel):</div>
       <div class="flex flex-wrap gap-2">${counts.map(([c, n]) => `<button class="btn btn-sm" data-act="export-csv" data-v="${c}">${ic('file-spreadsheet')}${c} (${n})</button>`).join('')}</div>
@@ -6572,6 +6589,89 @@ Object.assign(H, {
   'mat-add': () => { $('#matRows').insertAdjacentHTML('beforeend', matFila({ u: 'hoja' })); $('#matRows .mat-row:last-child input').focus(); },
   'calc-prep': () => { const i = $('#calcBox [data-calc=c_prep]'); if (i) { i.value = num(db.settings.tarifas.preparacion); calcQuick(); } }
 });
+
+/* =====================================================================
+   RESPALDO AUTOMÁTICO (v1.18.0) · una copia por día en Drive, carpeta "Respaldos"
+   app-AAAA-MM-DD.json  = todo el Centro de Control
+   pedidos-AAAA-MM-DD.db = base del servidor (pedidos y citas del agente)
+   Conserva 14 días y la primera copia de cada mes; lo demás va a la papelera de Drive.
+   ===================================================================== */
+const Respaldo = (() => {
+  const CLAVE = 'ccmx_respaldo_v1', URL_COPIA = 'https://negocio-production-4384d893.up.railway.app/app/respaldo';
+  const NOMBRE = /^(app|pedidos)-(\d{4}-\d{2}-\d{2})\.(json|db)$/, DIAS = 14;
+  let e = { dia: '', app: 0, pedidos: 0, error: '', intento: 0, ...readLS(CLAVE, {}) }, ocupado = false;
+  const guarda = () => writeLS(CLAVE, e);
+  const llave = () => (db.settings.agente || {}).llave || '';
+  const listo = () => Sync.hasToken() && navigator.onLine && Sync.status === 'ok' && !Sync.state.dirty && !!Sync.state.folderId;
+
+  /* Qué copias sobran de un tipo: ni de las 14 más recientes ni la primera de su mes. */
+  function sobran(archivos) {
+    const a = archivos.slice().sort((x, y) => x.name.localeCompare(y.name)), meses = new Set();
+    return a.filter((f, i) => { const mes = f.name.match(NOMBRE)[2].slice(0, 7), primera = !meses.has(mes); meses.add(mes); return !primera && i < a.length - DIAS; });
+  }
+  const lista = async () => (await Sync.listBackups()).filter(f => NOMBRE.test(f.name));
+
+  async function copiar(tipo, blob, archivos, forzar) {
+    const nombre = `${tipo}-${today()}.${tipo === 'app' ? 'json' : 'db'}`, mios = archivos.filter(f => f.name.startsWith(tipo + '-'));
+    const hoy = mios.find(f => f.name === nombre);
+    if (hoy && !forzar) return Date.parse(hoy.modifiedTime) || Date.now();
+    const nuevo = await Sync.saveBackup(nombre, blob, hoy && hoy.id);
+    if (Number(nuevo.size) !== blob.size) throw new Error('La copia en Drive quedó incompleta');
+    const previa = mios.filter(f => f !== hoy).sort((x, y) => y.name.localeCompare(x.name))[0];
+    /* Si la copia nueva es mucho más chica, algo se pudo borrar: no se quita ninguna copia anterior. */
+    if (previa && blob.size < Number(previa.size) / 2) return Date.now();
+    for (const f of sobran([...mios.filter(f => f !== hoy), nuevo])) await Sync.trashFile(f.id);
+    return Date.now();
+  }
+  async function hacer({ forzar = false } = {}) {
+    if (ocupado || !listo()) return false;
+    if (!forzar && ((e.dia === today() && !e.error) || Date.now() - e.intento < 15 * 60000)) return false;
+    ocupado = true; e.intento = Date.now(); const fallas = [];
+    try {
+      const archivos = await lista();
+      try {
+        e.app = await copiar('app', new Blob([JSON.stringify({ ...db, exportedAt: new Date().toISOString(), exportedBy: 'Respaldo automático ' + APP_VERSION })], { type: 'application/json' }), archivos, forzar);
+      } catch (x) { fallas.push('Centro de Control: ' + x.message); }
+      if (llave()) try {
+        let r; try { r = await fetch(URL_COPIA, { method: 'POST', headers: { Authorization: 'Bearer ' + llave() }, signal: AbortSignal.timeout(30000) }); } catch (x) { throw new Error('no hay conexión con el servidor'); }
+        if (!r.ok) throw new Error('el servidor respondió ' + r.status);
+        const b = await r.blob();
+        if ((await b.slice(0, 15).text()) !== 'SQLite format 3') throw new Error('la copia no es válida');
+        e.pedidos = await copiar('pedidos', new Blob([b], { type: 'application/vnd.sqlite3' }), archivos, forzar);
+      } catch (x) { fallas.push('Pedidos del agente: ' + x.message); }
+    } catch (x) { fallas.push(x.message); }
+    finally { ocupado = false; }
+    e.error = fallas.join(' · '); if (!e.error) e.dia = today(); guarda();
+    if (ui.route === 'ajustes' && !modalOpen()) render();
+    return !e.error;
+  }
+  function tarjeta() {
+    const f = t => t ? fmtDateTime(t) : 'Todavía no';
+    return `<section class="card" id="respAuto"><div class="font-bold text-lg flex items-center gap-2 mb-1">${ic('shield-check', 'w-5 h-5')}Respaldo automático</div>
+      <div class="text-sm text-slate-500 mb-4">Cada día que abres la app conectada a Drive se guarda una copia en la carpeta <b>Respaldos</b>. Se conservan 14 días y una copia por mes.</div>
+      <div class="grid sm:grid-cols-2 gap-3 text-sm">${[['Centro de Control', e.app, true], ['Pedidos del agente de WhatsApp', e.pedidos, !!llave()]].map(([l, t, activo]) => `<div class="rounded-xl bg-slate-50 p-3"><div class="text-[11px] text-slate-500">${l}</div><div class="font-semibold">${activo ? f(t) : 'Sin conectar'}</div></div>`).join('')}</div>
+      ${e.error ? `<div class="mt-3 text-sm text-red-600">No se completó: ${esc(e.error)}. Se vuelve a intentar solo.</div>` : ''}
+      <div class="flex gap-2 flex-wrap mt-4"><button class="btn btn-dark" data-act="resp-ya">${ic('cloud-upload')}Respaldar ahora</button><button class="btn" data-act="resp-ver">${ic('history')}Recuperar una copia</button></div></section>`;
+  }
+  async function ver() {
+    if (!Sync.hasToken()) { toast('Conecta Google Drive para ver tus copias', 'error'); return; }
+    try {
+      const a = (await lista()).filter(f => f.name.startsWith('app-')).sort((x, y) => y.name.localeCompare(x.name));
+      openModal(`${modalHead('Recuperar una copia', 'Elige el día. Antes de cambiar algo te pregunta cómo recuperarla.')}<div class="modal-body space-y-2">${a.map(f => `<div class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"><div><div class="font-semibold">${fmtDate(f.name.match(NOMBRE)[2])}</div><div class="text-[12px] text-slate-500">${fmtBytes(Number(f.size))}</div></div><button class="btn btn-sm" data-act="resp-abrir" data-id="${esc(f.id)}" data-n="${esc(f.name)}">Abrir</button></div>`).join('') || '<div class="text-sm text-slate-500">Todavía no hay copias.</div>'}</div><div class="modal-foot"><button class="btn" data-act="modal-close">Cerrar</button></div>`, 'md');
+    } catch (x) { toast(x.message, 'error'); }
+  }
+  async function abrir(id, nombre) { try { restoreFromFile(new File([await Sync.readBackup(id)], nombre)); } catch (x) { toast(x.message, 'error'); } }
+  return { hacer, tarjeta, ver, abrir, sobran, listo, get estado() { return e; } };
+})();
+Object.assign(H, {
+  'resp-ya': async () => {
+    if (!Respaldo.listo()) { toast('Conecta Google Drive y espera a que diga "Sincronizado"', 'error', 5000); return; }
+    toast('Guardando copia…', 'info', 1500);
+    if (await Respaldo.hacer({ forzar: true })) toast('Copia guardada en tu Drive', 'ok'); else toast('No se completó el respaldo', 'error', 5000);
+  },
+  'resp-ver': () => Respaldo.ver(), 'resp-abrir': el => Respaldo.abrir(el.dataset.id, el.dataset.n)
+});
+setTimeout(() => Respaldo.hacer(), 20000); setInterval(() => Respaldo.hacer(), 60000);
 </script>
 </body>
 </html>
