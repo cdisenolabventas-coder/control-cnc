@@ -138,7 +138,7 @@ try { if (window.top !== window.self) { let ajeno = false; try { ajeno = window.
    Alcance: drive.file (la app solo ve los archivos que ella misma crea)
    ========================================================================= */
 
-const APP_VERSION = '1.23.1';
+const APP_VERSION = '1.24.0';
 const KEYS = { db:'ccmx_db_v1', sync:'ccmx_sync_v1', cfg:'ccmx_cfg_v1', token:'ccmx_token_v1', ui:'ccmx_ui_v1', device:'ccmx_device_v1' };
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -729,6 +729,7 @@ function kpis() {
 /* =========================== RENDER GENERAL =========================== */
 const NAV = [
   { id:'resumen', label:'Resumen', icon:'layout-dashboard', group:'Operación' },
+  { id:'pedidos', label:'Pedidos', icon:'inbox', group:'Operación' },
   { id:'seguimiento', label:'Seguimiento y cobranza', icon:'hand-coins', group:'Operación' },
   { id:'proyectos', label:'Proyectos', icon:'folder-kanban', group:'Operación' },
   { id:'produccion', label:'Producción', icon:'factory', group:'Operación' },
@@ -764,7 +765,7 @@ const LOGO_PATH = 'M18 4h28a14 14 0 0 1 14 14v28a14 14 0 0 1-14 14H18A14 14 0 0 
 const logoSVG = (cls = 'w-9 h-9') => `<svg viewBox="0 0 64 64" class="${cls}" aria-hidden="true"><path d="${LOGO_PATH}" fill="#f97316" fill-rule="evenodd"/><g stroke="#fff" stroke-width="5" stroke-linecap="round"><line x1="13" y1="49" x2="27" y2="35"/><line x1="22" y1="53" x2="38" y2="37"/><line x1="33" y1="54" x2="48" y2="39"/></g></svg>`;
 
 function renderSidebar() {
-  const groups = {}, nSeg = segHoy().length;
+  const groups = {}, nSeg = segHoy().length, nPed = list('pedidos').filter(p => p.estado === 'Nuevo').length;
   NAV.forEach(n => (groups[n.group] = groups[n.group] || []).push(n));
   $('#sidebar').innerHTML = `
     <div class="px-5 py-5 flex items-center gap-3 border-b border-white/10">
@@ -774,7 +775,7 @@ function renderSidebar() {
     <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-5">
       ${Object.entries(groups).map(([g, items]) => `
         <div><div class="px-3 mb-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold">${g}</div>
-          <div class="space-y-1">${items.map(n => `<a href="#/${n.id}" class="nav-link ${ui.route === n.id ? 'active' : ''}">${ic(n.icon)}<span>${n.label}</span>${n.id === 'correo' ? `<span data-nav-badge="correo" class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center ${(Mail.S.alerts || []).length ? '' : 'hidden'}">${(Mail.S.alerts || []).length}</span>` : n.id === 'seguimiento' && nSeg ? `<span class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center">${nSeg}</span>` : ''}</a>`).join('')}</div>
+          <div class="space-y-1">${items.map(n => `<a href="#/${n.id}" class="nav-link ${ui.route === n.id ? 'active' : ''}">${ic(n.icon)}<span>${n.label}</span>${n.id === 'correo' ? `<span data-nav-badge="correo" class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center ${(Mail.S.alerts || []).length ? '' : 'hidden'}">${(Mail.S.alerts || []).length}</span>` : n.id === 'seguimiento' && nSeg ? `<span class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center">${nSeg}</span>` : n.id === 'pedidos' && nPed ? `<span class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-orange-500 text-white text-[11px] font-bold grid place-items-center" title="Pedidos nuevos por confirmar">${nPed}</span>` : ''}</a>`).join('')}</div>
         </div>`).join('')}
       <div><div class="px-3 mb-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold">Negocios</div>
         <div class="space-y-1">${NEGOCIOS.map(n => `<a href="#/proyectos" data-act="filter-negocio" data-v="${esc(n)}" class="nav-link">${ic('briefcase')}<span>${esc(n)}</span></a>`).join('')}
@@ -938,7 +939,7 @@ function comResumen() {
   return `<div class="grid grid-cols-2 lg:grid-cols-5 gap-3">${[
     seg.length ? chip('#/seguimiento', 'hand-coins', `${seg.length} por dar seguimiento${cob > 0 ? ` · ${money(cob)} por cobrar` : ''}`, '#d97706') : '',
     ma ? chip('#/correo', 'mail', `${ma} correo(s) nuevos de clientes`, '#ea580c') : '',
-    pn ? chip('#/tienda', 'inbox', `${pn} pedido(s) web nuevos`, '#d97706') : '',
+    pn ? chip('#/pedidos', 'inbox', `${pn} pedido(s) nuevo(s)`, '#d97706') : '',
     cs ? chip('#/citas', 'bell-ring', `${cs} cita(s) por confirmar`, '#d97706') : '',
     prox.length ? chip('#/citas', 'calendar-clock', `Hoy: ${prox.map(c => c.hora + ' ' + (c.nombre || '')).join(', ')}`.slice(0, 60), '#0891b2') : '',
     hoy.length ? chip('#/pos', 'scan-barcode', `Mostrador hoy: ${money(hoy.reduce((s, v) => s + num(v.total), 0))}`, '#15803d') : '',
@@ -3706,11 +3707,13 @@ const ccTipoRow = (t = {}) => `<div class="grid grid-cols-12 gap-2 cc-row"><inpu
 const pedFolio = () => { const y = new Date().getFullYear(); const n = list('pedidos').filter(v => (v.folio || '').startsWith(`W-${y}-`)).map(v => parseInt(v.folio.split('-')[2], 10) || 0); return `W-${y}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(4, '0')}`; };
 const pedTotal = p => (p.items || []).reduce((s, it) => s + num(it.cant) * num(it.pu), 0);
 const pedPagado = p => list('movimientos').filter(m => m.pedidoId === p.id && m.tipo === 'ingreso').reduce((s, m) => s + num(m.monto), 0);
+PAGES.pedidos = () => `<div class="space-y-4">${tiendaPedidos()}</div>`;
 PAGES.tienda = () => {
-  const tab = ui.tiendaTab || 'pedidos';
+  if (ui.tiendaTab === 'pedidos' || !ui.tiendaTab) ui.tiendaTab = 'publicar';
+  const tab = ui.tiendaTab;
   return `<div class="space-y-4">
-    <div class="flex gap-2 flex-wrap">${[['pedidos', 'Pedidos web y WhatsApp', 'inbox'], ['publicar', 'Publicar en la web', 'globe'], ['pagina', 'Textos de la página', 'layout-template']].map(([k, l, i]) => `<button class="btn ${tab === k ? 'btn-dark' : ''}" data-act="tienda-tab" data-v="${k}">${ic(i)}${l}</button>`).join('')}</div>
-    ${tab === 'pedidos' ? tiendaPedidos() : tab === 'publicar' ? tiendaPublicar() : tiendaPagina()}</div>`;
+    <div class="flex gap-2 flex-wrap">${[['publicar', 'Publicar en la web', 'globe'], ['pagina', 'Textos de la página', 'layout-template']].map(([k, l, i]) => `<button class="btn ${tab === k ? 'btn-dark' : ''}" data-act="tienda-tab" data-v="${k}">${ic(i)}${l}</button>`).join('')}</div>
+    ${tab === 'publicar' ? tiendaPublicar() : tiendaPagina()}</div>`;
 };
 function tiendaPedidos() {
   const fl = ui.f.ped || '';
@@ -3813,7 +3816,7 @@ function webPasteGo() {
   const cat = list('catalogo');
   const items = r.items.map(it => { const a = cat.find(x => it.sku && x.sku && x.sku.toLowerCase() === it.sku.toLowerCase()) || cat.find(x => x.nombre.toLowerCase() === it.nombre.replace(/\s*\(.*\)\s*$/, '').toLowerCase()); return { ...it, articuloId: a ? a.id : '' }; });
   const nid = upsert('pedidos', { folio: pedFolio(), fecha: today(), canal:'Web', estado:'Nuevo', nombre: r.nombre, telefono: r.telefono, entrega: r.entrega, direccion: r.direccion, notas: r.notas, items, clienteId: cliId, bitacora:[{ texto:'Importado desde WhatsApp (#PEDIDO-WEB)', at:Date.now(), device:deviceLabel() }] }, { silent:true });
-  closeModal(); ui.tiendaTab = 'pedidos'; location.hash = '#/tienda'; render(); toast(`Pedido importado · ${items.filter(i => !i.articuloId).length ? 'revisa productos no ligados' : 'listo'}`, 'ok'); openPedido(nid);
+  closeModal(); location.hash = '#/pedidos'; render(); toast(`Pedido importado · ${items.filter(i => !i.articuloId).length ? 'revisa productos no ligados' : 'listo'}`, 'ok'); openPedido(nid);
 }
 
 /* ------------------------------ Publicación ------------------------------ */
@@ -3959,7 +3962,7 @@ Object.assign(H, {
   },
   'web-paste': () => openWebPaste(),
   'web-paste-go': () => webPasteGo(),
-  'tienda-tab': el => { ui.tiendaTab = el.dataset.v; if (location.hash !== '#/tienda') location.hash = '#/tienda'; render(); },
+  'tienda-tab': el => { if (el.dataset.v === 'pedidos') { location.hash = '#/pedidos'; return; } ui.tiendaTab = el.dataset.v; if (location.hash !== '#/tienda') location.hash = '#/tienda'; render(); },
   'ped-new': () => openPedidoForm(null),
   'ped-open': el => openPedido(el.dataset.id),
   'ped-edit': el => openPedidoForm(el.dataset.id),
@@ -6554,9 +6557,9 @@ const Agente = (() => {
     }
     return { nuevas, cambiadas };
   }
-  function avisar(titulo, cuerpo, folio, ruta = 'tienda') {
+  function avisar(titulo, cuerpo, folio, ruta = 'pedidos') {
     toast(`${titulo} · ${cuerpo}`, 'ok', 9000);
-    try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo, tag:'agente-' + folio }); n.onclick = () => { window.focus(); if (ruta === 'tienda') ui.tiendaTab = 'pedidos'; location.hash = '#/' + ruta; }; } } catch (e) { /* sin avisos del sistema */ }
+    try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification(titulo, { body: cuerpo, tag:'agente-' + folio }); n.onclick = () => { window.focus(); location.hash = '#/' + ruta; }; } } catch (e) { /* sin avisos del sistema */ }
   }
   async function revisar() {
     if (!llave() || ocupado || !navigator.onLine) return;
@@ -6573,7 +6576,7 @@ const Agente = (() => {
       nuevas.forEach(o => avisar('Cita por confirmar', `${o.cliente} · ${fmtDate(o.fecha)} ${o.hora}${o.empalme ? ' · SE EMPALMA con otra cita' : ''}`, o.folio, 'citas'));
       cambiadas.forEach(o => avisar(o.cancelada ? 'Un cliente canceló su cita' : 'Un cliente cambió su cita', `${o.cliente} · ${fmtDate(o.fecha)} ${o.hora}`, o.folio, 'citas'));
       if (hubo || antes !== texto()) render();
-    } catch (e) { estado = 'error'; console.warn('Agente de WhatsApp:', e.message); if (antes !== texto() && ui.route === 'tienda') render(); }
+    } catch (e) { estado = 'error'; console.warn('Agente de WhatsApp:', e.message); if (antes !== texto() && ui.route === 'pedidos') render(); }
     finally { ocupado = false; }
   }
   function abrir() {
